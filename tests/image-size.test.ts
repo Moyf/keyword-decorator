@@ -107,7 +107,7 @@ void test("image size labels and concise descriptions render in English and Chin
     const fixture = appearanceFixture({ prefixType: "url" }, undefined, language);
     assert.equal(fixture.document.querySelector(".kd-dimensions-heading > span")?.textContent, heading);
     assert.deepEqual(Array.from(fixture.document.querySelectorAll(".kd-dimensions label"), label => label.textContent), labels);
-    const captions = Array.from(fixture.document.querySelectorAll(".kd-caption"), caption => caption.textContent);
+    const captions = Array.from(fixture.document.querySelectorAll(".kd-caption, .setting-item-description"), caption => caption.textContent);
     for (const description of descriptions) assert.ok(captions.includes(description), description);
     fixture.cleanup();
   }
@@ -122,5 +122,28 @@ void test("clearing width and height selects default 24 while clearing radius re
   assert.equal(style.imageCornerRadius, undefined);
   assert.deepEqual(fixture.inputs.map(input => input.value), ["24", "24", ""]);
   assert.equal(fixture.changes(), 3);
+  fixture.cleanup();
+});
+
+void test("rendering inherited palettes never saves host setValue callbacks", () => {
+  const style: RuleAppearance = { prefixType: "url" };
+  const fixture = appearanceFixture(style, { splitColors: true, color: "#abcdef80", textColor: "#123456" });
+  assert.deepEqual(style, { prefixType: "url" });
+  assert.equal(fixture.changes(), 0);
+  fixture.cleanup();
+});
+
+void test("switching palettes keeps the same switch and does not write color overrides", () => {
+  const style: RuleAppearance = { prefixType: "url" };
+  const fixture = appearanceFixture(style, { color: "#abc8", textColor: "#123" });
+  const selector = ".kd-split-colors input";
+  const toggle = fixture.document.querySelector<HTMLInputElement>(selector)!;
+  for (const checked of [true, false, true, false]) {
+    toggle.checked = checked;
+    toggle.dispatchEvent(new fixture.document.defaultView!.Event("change"));
+    assert.equal(fixture.document.querySelector(selector), toggle);
+    assert.deepEqual(style, { prefixType: "url", splitColors: checked });
+  }
+  assert.equal(fixture.changes(), 4);
   fixture.cleanup();
 });

@@ -132,8 +132,9 @@ const staticHighlighter = ViewPlugin.fromClass(
       const tree = syntaxTree(state);
       const cache = this.onceTargets;
       if (cache.document === state.doc && cache.compiled === this.compiled && cache.tree === tree) return cache.targets;
-      const excluded = excludedEditorRanges(state, 0, text.length);
-      const targets = firstMatchesByRule(text, this.compiled, match => !overlapsExcludedRange(excluded, match.from, match.to));
+      const headings: { from: number; to: number }[] = [];
+      const excluded = excludedEditorRanges(state, 0, text.length, headings);
+      const targets = firstMatchesByRule(text, this.compiled, match => (match.rule.headings || !overlapsExcludedRange(headings, match.from, match.to)) && !overlapsExcludedRange(excluded, match.from, match.to));
       this.onceTargets = { document: state.doc, compiled: this.compiled, tree, targets };
       return targets;
     }
@@ -146,8 +147,9 @@ const staticHighlighter = ViewPlugin.fromClass(
       const state = view.state;
       const visibleRanges = view.visibleRanges.filter(range => range.to > range.from);
       if (!visibleRanges.length) return { token: Decoration.none, widget: Decoration.none };
+      const headings: { from: number; to: number }[] = [];
       const excluded = excludedEditorRanges(state, state.doc.lineAt(visibleRanges[0].from).from,
-        state.doc.lineAt(visibleRanges[visibleRanges.length - 1].to).to);
+        state.doc.lineAt(visibleRanges[visibleRanges.length - 1].to).to, headings);
       if (this.lastDocument !== state.doc) {
         this.lastDocument = state.doc;
         this.documentText = state.doc.toString();
@@ -155,7 +157,7 @@ const staticHighlighter = ViewPlugin.fromClass(
       const text = this.documentText;
       const onceTargets = this.getOnceTargets(state, text);
       for (const match of findMatchesInRanges(text, visibleRanges, this.compiled,
-        match => !overlapsExcludedRange(excluded, match.from, match.to))) {
+        match => (match.rule.headings || !overlapsExcludedRange(headings, match.from, match.to)) && !overlapsExcludedRange(excluded, match.from, match.to))) {
         const from = match.from;
         const to = match.to;
         if (match.rule.decorateOnce) {

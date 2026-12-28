@@ -34,6 +34,8 @@ export class ExportModal extends Modal {
         groups: settings.staticHighlighter.groups ?? {},
         groupOrder: settings.staticHighlighter.groupOrder ?? [],
         installedPresets: settings.staticHighlighter.installedPresets ?? [],
+        decorateOnce: settings.staticHighlighter.decorateOnce === true,
+        headings: settings.staticHighlighter.headings === true,
         decorateInSourceMode: settings.staticHighlighter.decorateInSourceMode === true,
       },
     }, null, 2);

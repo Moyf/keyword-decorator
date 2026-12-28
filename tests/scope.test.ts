@@ -143,3 +143,13 @@ void test("source exclusions require matching fence delimiters and protect unclo
   assert.deepEqual(excludedMarkdownLineRanges("intro\n~~~\nkey"), [{ from: 6, to: 13 }]);
   assert.deepEqual(excludedMarkdownLineRanges("intro\n---\nkey"), []);
 });
+
+void test("editor heading ranges are per-rule exclusions and leave body lines available", () => {
+  for (let level = 1; level <= 6; level++) {
+    const doc = "#".repeat(level) + " word\nword";
+    const state = stateWithTokens(doc, [{ from: 0, to: level, classes: "HyperMD-header-" + level, line: true }]);
+    const headings: { from: number; to: number }[] = [];
+    excludedEditorRanges(state, 0, doc.length, headings);
+    assert.deepEqual(headings, [{ from: 0, to: doc.indexOf("\n") }]);
+  }
+});

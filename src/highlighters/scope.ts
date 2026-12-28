@@ -87,7 +87,27 @@ export function excludedMarkdownLineRanges(source: string): ExcludedRange[] {
   return ranges;
 }
 
-export function excludedEditorRanges(state: EditorState, from: number, to: number): ExcludedRange[] {
+/** Source fallback when reading-view metadata is unavailable. */
+export function markdownHeadings(source: string): ExcludedRange[] {
+  const ranges: ExcludedRange[] = [];
+  let from = 0, paragraph = -1;
+  for (const line of source.split("\n")) {
+    const content = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
+    const to = from + line.length;
+    if (/^ {0,3}#{1,6}(?:\s|$)/.test(content)) {
+      ranges.push({ from, to });
+      paragraph = -1;
+    } else if (paragraph >= 0 && /^ {0,3}(?:=+|-+)\s*$/.test(content)) {
+      ranges.push({ from: paragraph, to });
+      paragraph = -1;
+    } else if (!content.trim() || /^ {0,3}(?:---+|\x60{3}|~~~)/.test(content)) paragraph = -1;
+    else if (paragraph < 0) paragraph = from;
+    from = to + 1;
+  }
+  return ranges;
+}
+
+export function excludedEditorRanges(state: EditorState, from: number, to: number, headings?: ExcludedRange[]): ExcludedRange[] {
   const ranges: ExcludedRange[] = [];
   const tree = syntaxTree(state);
   // Never decorate text whose Markdown context has not been parsed yet.
@@ -98,6 +118,10 @@ export function excludedEditorRanges(state: EditorState, from: number, to: numbe
     enter(node) {
       const tokens = nodeClasses(node.type, tokenClassNodeProp);
       const lines = nodeClasses(node.type, lineClassNodeProp);
+      if (headings && [...lines, ...tokens].some(token => /^(?:HyperMD-)?header(?:-|$)/i.test(token))) {
+        const line = state.doc.lineAt(node.from);
+        if (headings[headings.length - 1]?.from !== line.from) headings.push({ from: line.from, to: line.to });
+      }
       if (lines.some(token => excludedLine.test(token))) {
         const first = state.doc.lineAt(node.from);
         const last = state.doc.lineAt(Math.max(node.from, node.to - 1));

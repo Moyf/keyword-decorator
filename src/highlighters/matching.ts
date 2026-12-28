@@ -7,6 +7,7 @@ export interface MatchRule {
   enabled?: boolean;
   hideText?: boolean;
   styleWholeLine?: boolean;
+  headings?: boolean;
   decorateOnce?: boolean;
 }
 

@@ -1,4 +1,6 @@
-import { App, ToggleComponent } from "obsidian";
+import { scopeChoice } from "./appearance-editor";
+import { themeColors } from "./groups";
+import { App, Setting, SettingGroup, ToggleComponent } from "obsidian";
 import { localize, t } from "../i18n";
 import type { SearchQuery } from "./settings";
 import { lookupEmojiShortcode } from "../emoji/shortcodes";
@@ -6,6 +8,7 @@ import { lookupEmojiShortcode } from "../emoji/shortcodes";
 const EMOJI_PREVIEW_SAMPLES = [":smile:", ":tada:", ":fire:", ":heart:", ":100:"];
 
 interface BuiltinActions {
+  once?: boolean; headings?: boolean; refresh?: () => void;
   effective: () => SearchQuery;
   enabled: () => boolean;
   setEnabled: (enabled: boolean) => void;
@@ -22,7 +25,7 @@ export function renderBuiltinEmojiEditor(container: HTMLElement, _app: App, rule
   const preview = container.createDiv("kd-live-preview kd-preview-area kd-emoji-preview");
   const refresh = () => {
     preview.empty();
-    const effective = actions.effective();
+    const effective = themeColors(actions.effective(), container.ownerDocument.body.classList.contains("theme-dark"));
     preview.style.setProperty("--kd-text", effective.textColor || "var(--text-normal)");
     preview.style.setProperty("--kd-bg", effective.color || "transparent");
     preview.style.setProperty("--kd-weight", effective.fontWeight || "inherit");
@@ -37,13 +40,14 @@ export function renderBuiltinEmojiEditor(container: HTMLElement, _app: App, rule
   };
   refresh();
   const toggle = (label: string, description: string, value: boolean, changed: (enabled: boolean) => void) => {
-    const row = container.createDiv("kd-option-row"), info = row.createDiv("kd-option-info");
-    info.createDiv({ cls: "kd-option-title", text: label });
-    info.createDiv({ cls: "kd-caption", text: description });
+    const row = new Setting(container).setName(label).setDesc(description).controlEl;
     new ToggleComponent(row).setValue(value).onChange(enabled => {
       changed(enabled); refresh(); actions.changed();
     }).toggleEl.setAttribute("aria-label", label);
   };
   toggle(localize("Enable conversion", "启用转换"), localize("Display :shortcodes: as emoji.", "将 :shortcodes: 显示为 Emoji。"), actions.enabled(), actions.setEnabled);
+  const scope = new SettingGroup(container).setHeading(localize("Scope", "作用范围")).listEl;
+  scopeChoice(scope, rule, "decorateOnce", actions.once, actions.changed, actions.refresh);
+  scopeChoice(scope, rule, "headings", actions.headings, actions.changed, actions.refresh);
   toggle(t("hideText"), localize("Show only emoji. Move the cursor into a match to edit its shortcode.", "仅显示 Emoji；光标移入时显示短码原文。"), actions.effective().hideText === true, enabled => { rule.hideText = enabled; });
 }

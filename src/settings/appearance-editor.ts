@@ -1,9 +1,10 @@
-import { App, ButtonComponent, getIcon, setIcon, TextAreaComponent, TextComponent, ToggleComponent } from "obsidian";
+import { App, ButtonComponent, getIcon, DropdownComponent, ExtraButtonComponent, Setting, SettingGroup, TextAreaComponent, TextComponent, ToggleComponent } from "obsidian";
 import { localize, t } from "../i18n";
 import { parseImageSize, toStoredImageSize } from "../image-size";
 import { isSvgMarkupValid, normalizeImageUrl } from "../markers";
 import { PrefixType, RuleAppearance } from "./settings";
-import { colorControl, field, iconButton } from "./ui-helpers";
+import { colorSettings } from "./colors";
+import { field, iconButton } from "./ui-helpers";
 import { ImagePicker, ImageSuggest } from "./image-picker";
 import { IconPicker, IconSuggest } from "./icon-picker";
 
@@ -12,6 +13,10 @@ export const CUSTOM_CSS_EXAMPLE = "& {\n  border-bottom: 2px dashed currentColor
 interface AppearanceContext {
   effective?: () => RuleAppearance;
   inherited?: boolean;
+  rule?: boolean;
+  groupOnce?: boolean;
+  once?: boolean;
+  headings?: boolean;
   refresh?: () => void;
 }
 
@@ -21,32 +26,36 @@ export function renderAppearance(container: HTMLElement, app: App, style: RuleAp
   const visibilityUpdates: (() => void)[] = [];
   const changed = () => { resetUpdates.forEach(update => update()); visibilityUpdates.forEach(update => update()); onChanged(); };
   let imageSuggest: ImageSuggest | undefined, iconSuggest: IconSuggest | undefined;
-  const reset = (wrap: HTMLElement, keys: (keyof RuleAppearance)[], allowDefault = false, afterReset?: () => void) => {
+  const reset = (wrap: HTMLElement, keys: (keyof RuleAppearance)[], allowDefault = false, afterReset?: () => void, beforeReset?: () => void) => {
     if (!context.inherited && !allowDefault) return;
     wrap.addClass("has-inherit-reset");
-    const button = iconButton(wrap, "rotate-ccw", context.inherited ? localize("Use group value", "使用分组的值") : localize("Restore defaults", "恢复默认值"), () => {
+    const button = new ExtraButtonComponent(wrap).setIcon("rotate-ccw").setTooltip(context.inherited ? localize("Use group value", "使用分组的值") : localize("Restore defaults", "恢复默认值")).onClick(() => {
+      beforeReset?.();
       for (const key of keys) delete style[key];
       afterReset?.();
       changed(); context.refresh?.();
     });
-    button.buttonEl.addClass("kd-inherit-reset");
-    const update = () => { const own = keys.some(key => style[key] !== undefined); wrap.toggleClass("is-inherited", !own); button.setDisabled(!own); };
+    button.extraSettingsEl.addClass("kd-inherit-reset");
+    const update = () => { const own = keys.some(key => style[key] !== undefined); button.setDisabled(!own); };
     resetUpdates.push(update); update();
   };
-  const toggle = (parent: HTMLElement, key: "iconInheritColor" | "backgroundIncludesMarker" | "hideText" | "styleWholeLine" | "decorateOnce", label: string, description: string, fallback = false) => {
-    const row = parent.createDiv("kd-option-row"), info = row.createDiv("kd-option-info");
-    info.createDiv({ cls: "kd-option-title", text: label });
-    if (description) info.createDiv({ cls: "kd-caption", text: description });
-    const component = new ToggleComponent(row).setValue(effective()[key] ?? fallback).onChange(value => { style[key] = value; changed(); });
-    component.toggleEl.setAttribute("aria-label", label); reset(row, [key]);
-    return row;
+  const toggle = (parent: HTMLElement, key: "iconInheritColor" | "backgroundIncludesMarker" | "hideText" | "styleWholeLine", label: string, description: string, fallback = false) => {
+    const row = new Setting(parent).setName(label).setDesc(description);
+    const component = new ToggleComponent(row.controlEl).setValue(effective()[key] ?? fallback).onChange(value => { style[key] = value; changed(); });
+    component.toggleEl.setAttribute("aria-label", label); reset(row.controlEl, [key]);
+    return row.settingEl;
   };
-  const appearance = section(container, t("appearance"));
-  const colors = appearance.createDiv("kd-color-grid");
-  reset(colorControl(colors, t("textColor"), effective().textColor, "#d7993c", value => { style.textColor = value; changed(); }), ["textColor"]);
-  reset(colorControl(colors, t("background"), effective().color, "#ffe099", value => { style.color = value; changed(); }), ["color"]);
+  const scope = new SettingGroup(container).setHeading(localize("Scope", "作用范围")).listEl;
+  toggle(scope, "styleWholeLine", localize("Apply style to the whole line", "把样式附加到整行"), localize("Style the complete logical line containing a match.", "将样式应用到关键词所在的整个逻辑行。"));
+  scopeChoice(scope, style, "decorateOnce", context.groupOnce ?? context.once, changed, context.refresh, context.groupOnce !== undefined);
+  if (context.rule) scopeChoice(scope, style, "headings", context.headings, changed, context.refresh);
+  const appearance = new SettingGroup(container).setHeading(t("appearance")).listEl;
+  visibilityUpdates.push(colorSettings(appearance, style, effective, changed, reset));
   const backgroundMarkerRow = toggle(appearance, "backgroundIncludesMarker", localize("Include marker in background", "背景包含前缀标记"), localize("Extend the background color to the icon, emoji or image.", "背景颜色同时覆盖图标、Emoji 或图片所在的位置。"));
-  const updateBackgroundVisibility = () => backgroundMarkerRow.toggleClass("is-hidden", !effective().color);
+  const updateBackgroundVisibility = () => {
+    const s = effective();
+    backgroundMarkerRow.hidden = !(s.color || (s.splitColors && (s.lightColor || s.darkColor)));
+  };
   visibilityUpdates.push(updateBackgroundVisibility); updateBackgroundVisibility();
   const formats = appearance.createDiv("kd-formats");
   for (const [key, icon] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"]] as const) {
@@ -59,13 +68,21 @@ export function renderAppearance(container: HTMLElement, app: App, style: RuleAp
   }
   reset(formats, ["fontWeight", "italic", "underline"]);
 
-  const marker = section(container, t("marker"));
-  const typeField = field(marker, t("markerType")), type = typeField.wrap.createEl("select", { attr: { id: typeField.id } });
-  for (const value of ["none", "emoji", "icon", "image", "url", "svg"] as const) type.createEl("option", { value, text: t(value) });
+  const marker = new SettingGroup(container).setHeading(t("marker")).listEl;
+  const typeRow = new Setting(marker).setName(t("markerType"));
+  const type = new DropdownComponent(typeRow.controlEl);
+  for (const value of ["none", "emoji", "icon", "image", "url", "svg"] as const) type.addOption(value, t(value));
   const initial = effective();
   let currentType: PrefixType = initial.prefixType === "image" && /^https?:/i.test(initial.prefixValue || "") ? "url" : initial.prefixType || "none";
-  type.value = currentType;
-  reset(typeField.wrap, ["prefixType", "prefixValue", "prefixValues"]);
+  type.setValue(currentType);
+  // Explicitly resetting the marker inherits the group's active content,
+  // while preserving local image history for a later type switch.
+  const rememberImage = () => {
+    if ((currentType === "image" || currentType === "url") && style.prefixValue) {
+      style.prefixValues = { ...style.prefixValues, [currentType]: style.prefixValue };
+    }
+  };
+  reset(typeRow.controlEl, ["prefixType", "prefixValue"], false, undefined, rememberImage);
   const source = marker.createDiv("kd-marker-source");
   const hideRow = toggle(marker, "hideText", t("hideText"), t("hideDesc"));
   const inheritColorRow = toggle(marker, "iconInheritColor", localize("Use text color for icon", "图标继承文字颜色"), localize("Use this rule's text color for its Lucide icon.", "Lucide 图标使用此规则的文字颜色。"), true);
@@ -159,37 +176,49 @@ export function renderAppearance(container: HTMLElement, app: App, style: RuleAp
       sizeGroup.createDiv({ cls: "kd-caption", text: t("sizeHint") });
     }
   }
-  type.addEventListener("change", () => {
+  type.onChange(value => {
     const values = { ...effective().prefixValues, ...style.prefixValues };
-    if (currentType !== "none") values[currentType] = effective().prefixValue || "";
-    currentType = type.value as PrefixType;
+    if (currentType !== "none" && style.prefixValue !== undefined) values[currentType] = style.prefixValue;
+    currentType = value as PrefixType;
     style.prefixType = currentType; style.prefixValues = values;
     style.prefixValue = values[currentType] ?? (currentType === "emoji" ? "✨" : currentType === "icon" ? "sparkles" : "");
     markerFields(); changed();
   });
   markerFields();
-  const advanced = container.createEl("details", { cls: "kd-advanced" });
-  const summary = advanced.createEl("summary", { cls: "kd-advanced-summary" });
-  const symbol = summary.createSpan({ cls: "kd-advanced-symbol", attr: { "aria-hidden": "true" } });
-  // Use the same host icon helper as the rest of the editor.
-  setIcon(symbol, "sliders-horizontal");
-  const label = summary.createDiv("kd-advanced-label");
-  label.createSpan({ cls: "kd-advanced-title", text: t("advanced") });
-  label.createDiv({ cls: "kd-caption", text: localize("Line styles and custom CSS", "整行样式与自定义 CSS") });
-  setIcon(summary.createSpan({ cls: "kd-disclosure-icon", attr: { "aria-hidden": "true" } }), "chevron-down");
-  const body = advanced.createDiv("kd-advanced-body");
-  toggle(body, "styleWholeLine", localize("Apply style to the whole line", "把样式附加到整行"), localize("Style the complete logical line containing a match.", "将样式应用到关键词所在的整个逻辑行。"));
-  toggle(body, "decorateOnce", t("decorateOnce"), t("decorateOnceDesc"));
+  const advanced = new Setting(container).setClass("kd-advanced").setHeading().setName(t("advanced")).setDesc(localize("CSS class and custom CSS", "样式类与自定义 CSS"));
+  const body = new SettingGroup(container).listEl;
+  body.hidden = true;
+  advanced.addExtraButton(button => {
+    const update = () => {
+      button.setIcon(body.hidden ? "chevron-right" : "chevron-down").setTooltip(t("advanced"));
+      button.extraSettingsEl.setAttribute("aria-expanded", String(!body.hidden));
+    };
+    update();
+    advanced.settingEl.addEventListener("click", () => { body.hidden = !body.hidden; update(); });
+  });
   const classes = field(body, t("cssClass"));
+  classes.wrap.addClass("kd-block-field");
   new TextComponent(classes.wrap).setValue(effective().class || "").setPlaceholder("Keyword-style").onChange(value => { style.class = value.trim(); changed(); }).inputEl.id = classes.id;
   reset(classes.wrap, ["class"]);
   const css = field(body, t("css"));
+  css.wrap.addClass("kd-block-field");
   const cssInput = new TextAreaComponent(css.wrap).setValue(effective().css || "").setPlaceholder(CUSTOM_CSS_EXAMPLE).onChange(value => { style.css = value; changed(); });
   cssInput.inputEl.addClass("kd-code"); cssInput.inputEl.id = css.id; cssInput.inputEl.spellcheck = false; reset(css.wrap, ["css"]);
   css.wrap.createDiv({ cls: "kd-caption", text: localize("& targets this rule's match, or its whole line when enabled above.", "& 表示当前规则的匹配内容；开启整行样式后表示所在整行。") });
   return () => { imageSuggest?.close(); iconSuggest?.destroy(); };
 }
 
-function section(parent: HTMLElement, label: string) {
-  const el = parent.createDiv("kd-section"); el.createDiv({ cls: "kd-section-heading", text: label }); return el;
+export function scopeChoice(parent: HTMLElement, style: RuleAppearance, key: "headings" | "decorateOnce",
+  inherited: boolean | undefined, changed: () => void, refresh?: () => void, fromGroup = false) {
+  const once = key === "decorateOnce";
+  const row = new Setting(parent).setName(once ? t("decorateOnce") : localize("Apply to headings", "作用于标题"))
+    .setDesc(once ? t("decorateOnceDesc") : localize("Include H1–H6 headings.", "开启后也装饰 H1–H6 标题中的匹配内容。"));
+  const inherit = (fromGroup ? localize("Group", "跟随分组") : localize("Global", "跟随全局")) + (inherited ? localize(" (on)", "（开）") : localize(" (off)", "（关）"));
+  row.addDropdown(menu => menu.addOption("auto", inherit).addOption("true", localize("On", "开启")).addOption("false", localize("Off", "关闭"))
+    .setValue(String(style[key] ?? "auto")).onChange(value => {
+      if (value === "auto") delete style[key]; else style[key] = value === "true";
+      changed(); refresh?.();
+    }));
+  row.addExtraButton(button => button.setIcon("rotate-ccw").setTooltip(localize("Restore inheritance", "恢复继承"))
+    .setDisabled(style[key] === undefined).onClick(() => { delete style[key]; changed(); refresh?.(); }));
 }

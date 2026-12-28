@@ -16,7 +16,7 @@ type JsonRuleEntry = { key: string; value: BulkEntry };
 type JsonRuleData = { entries: JsonRuleEntry[]; groups?: Record<string, RuleGroup>; groupOrder?: string[] };
 
 const APPEARANCE_FIELDS = [
-  "class", "color", "textColor", "fontWeight", "italic", "underline", "prefixType", "prefixValue", "css",
+  "class", "splitColors", "lightColor", "darkColor", "lightTextColor", "darkTextColor", "color", "textColor", "fontWeight", "italic", "underline", "prefixType", "prefixValue", "css",
   "hideText", "imageWidth", "imageHeight", "imageCornerRadius", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce", "prefixValues",
 ] as const;
 

@@ -15,6 +15,8 @@ export interface ParsedSettingsImport {
   groupOrder?: string[];
   enabled?: boolean;
   installedPresets?: string[];
+  decorateOnce?: boolean;
+  headings?: boolean;
   decorateInSourceMode?: boolean;
 }
 
@@ -31,10 +33,10 @@ export function parseSettingsImport(raw: unknown): { value?: ParsedSettingsImpor
   const queriesRaw = settingsSource.queries && typeof settingsSource.queries === "object" && !Array.isArray(settingsSource.queries)
     ? settingsSource.queries as Record<string, unknown>
     : settingsSource;
-  const reserved = new Set(["enabled", "queryOrder", "groups", "groupOrder", "installedPresets", "decorateInSourceMode", "selectionHighlighter", "staticHighlighter", "version"]);
+  const reserved = new Set(["enabled", "queryOrder", "groups", "groupOrder", "installedPresets", "decorateOnce", "headings", "decorateInSourceMode", "selectionHighlighter", "staticHighlighter", "version"]);
   const queries = Object.create(null) as SearchQueries;
   for (const [id, value] of Object.entries(queriesRaw)) {
-    if (reserved.has(id)) continue;
+    if (queriesRaw === settingsSource && reserved.has(id)) continue;
     if (id === "__proto__") {
       errors.push("Rule ID “__proto__” is not allowed.");
       continue;
@@ -83,12 +85,12 @@ export function parseSettingsImport(raw: unknown): { value?: ParsedSettingsImpor
         errors.push(`Rule “${id}” has an invalid ${field}.`);
       }
     }
-    for (const field of ["color", "textColor"]) {
+    for (const field of ["color", "textColor", "lightColor", "darkColor", "lightTextColor", "darkTextColor"]) {
       if (candidate[field] !== undefined && candidate[field] !== null && typeof candidate[field] !== "string") {
         errors.push(`Rule “${id}” has an invalid ${field}.`);
       }
     }
-    for (const field of ["italic", "underline", "enabled", "hideText", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce"]) {
+    for (const field of ["italic", "underline", "enabled", "headings", "hideText", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce", "splitColors"]) {
       if (candidate[field] !== undefined && typeof candidate[field] !== "boolean") {
         errors.push(`Rule “${id}” has an invalid ${field}.`);
       }
@@ -117,16 +119,22 @@ export function parseSettingsImport(raw: unknown): { value?: ParsedSettingsImpor
   const installed = settingsSource.installedPresets;
   if (installed !== undefined && (!Array.isArray(installed) || installed.some(id => typeof id !== "string"))) errors.push("Installed presets must be an array of IDs.");
   const installedPresets = Array.isArray(installed) ? installed.filter((id): id is string => typeof id === "string") : undefined;
+  const decorateOnce = settingsSource.decorateOnce;
+  if (decorateOnce !== undefined && typeof decorateOnce !== "boolean") errors.push("Once per note must be a boolean.");
+  const headings = settingsSource.headings;
+  if (headings !== undefined && typeof headings !== "boolean") errors.push("Heading decoration must be a boolean.");
   const decorateInSourceMode = settingsSource.decorateInSourceMode;
   if (decorateInSourceMode !== undefined && typeof decorateInSourceMode !== "boolean") errors.push("Source mode decoration must be a boolean.");
   return errors.length ? { errors } : { value: { queries, queryOrder, groups, groupOrder, enabled, installedPresets,
+    ...(typeof decorateOnce === "boolean" ? { decorateOnce } : {}),
+    ...(typeof headings === "boolean" ? { headings } : {}),
     ...(typeof decorateInSourceMode === "boolean" ? { decorateInSourceMode } : {}),
   }, errors };
 }
 
 const prefixTypes: PrefixType[] = ["none", "emoji", "icon", "image", "url", "svg"];
 const appearanceStringFields = ["class", "fontWeight", "prefixValue", "css"];
-const appearanceBooleanFields = ["italic", "underline", "hideText", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce"];
+const appearanceBooleanFields = ["italic", "underline", "hideText", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce", "splitColors"];
 
 function validatePrefixValues(value: unknown, label: string, errors: string[]) {
   if (value === undefined) return;
@@ -141,7 +149,7 @@ function validatePrefixValues(value: unknown, label: string, errors: string[]) {
 
 function validateAppearance(value: Record<string, unknown>, label: string, errors: string[]) {
   for (const field of appearanceStringFields) if (value[field] !== undefined && typeof value[field] !== "string") errors.push(`${label} has an invalid ${field}.`);
-  for (const field of ["color", "textColor"]) if (value[field] !== undefined && value[field] !== null && typeof value[field] !== "string") errors.push(`${label} has an invalid ${field}.`);
+  for (const field of ["color", "textColor", "lightColor", "darkColor", "lightTextColor", "darkTextColor"]) if (value[field] !== undefined && value[field] !== null && typeof value[field] !== "string") errors.push(`${label} has an invalid ${field}.`);
   for (const field of appearanceBooleanFields) if (value[field] !== undefined && typeof value[field] !== "boolean") errors.push(`${label} has an invalid ${field}.`);
   if (value.prefixType !== undefined && (typeof value.prefixType !== "string" || !prefixTypes.includes(value.prefixType as PrefixType))) errors.push(`${label} has an unsupported prefix type.`);
   for (const field of ["imageWidth", "imageHeight", "imageCornerRadius"]) {
@@ -207,6 +215,8 @@ function parseGroupOrder(value: unknown, groups: Record<string, RuleGroup> | und
 export function applySettingsImport(value: ParsedSettingsImport, current: DynamicHighlightsSettings, mode: ImportBehavior): DynamicHighlightsSettings {
   // A replaced/deleted preset must not come back after the next reload.
   const installedPresets = [...new Set([...(current.staticHighlighter.installedPresets ?? []), ...(value.installedPresets ?? [])])];
+  const decorateOnce = value.decorateOnce ?? current.staticHighlighter.decorateOnce ?? false;
+  const headings = value.headings ?? current.staticHighlighter.headings ?? false;
   const decorateInSourceMode = value.decorateInSourceMode ?? current.staticHighlighter.decorateInSourceMode ?? false;
   if (mode === "append") {
     const next = appendBulkRules(current, value.queries, value.queryOrder, value.groups, value.groupOrder);
@@ -218,7 +228,7 @@ export function applySettingsImport(value: ParsedSettingsImport, current: Dynami
     const normalized = normalizeSettings({
       enabled: value.enabled ?? current.enabled,
       selectionHighlighter: current.selectionHighlighter,
-      staticHighlighter: { queries: value.queries, queryOrder: value.queryOrder, groups: value.groups ?? {}, groupOrder: value.groupOrder ?? [], installedPresets, decorateInSourceMode },
+      staticHighlighter: { queries: value.queries, queryOrder: value.queryOrder, groups: value.groups ?? {}, groupOrder: value.groupOrder ?? [], installedPresets, decorateOnce, headings, decorateInSourceMode },
     });
     return normalized;
   }
@@ -232,7 +242,7 @@ export function applySettingsImport(value: ParsedSettingsImport, current: Dynami
   return normalizeSettings({
     ...current,
     enabled: value.enabled ?? current.enabled,
-    staticHighlighter: { ...current.staticHighlighter, queries, queryOrder, groups, groupOrder, installedPresets, decorateInSourceMode },
+    staticHighlighter: { ...current.staticHighlighter, queries, queryOrder, groups, groupOrder, installedPresets, decorateOnce, headings, decorateInSourceMode },
   });
 }
 

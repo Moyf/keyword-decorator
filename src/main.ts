@@ -8,7 +8,7 @@ import { DynamicHighlightsSettings, normalizeSettings } from "./settings/setting
 import { SettingTab } from "./settings/ui";
 import { getEffectiveQueries } from "./settings/groups";
 import { installDefaultPresets } from "./settings/presets";
-import { excludedMarkdownLineRanges, isReadingBody, isReadingText, overlapsExcludedRange, READING_EXCLUDED_SELECTOR } from "./highlighters/scope";
+import { markdownHeadings, excludedMarkdownLineRanges, isReadingBody, isReadingText, overlapsExcludedRange, READING_EXCLUDED_SELECTOR } from "./highlighters/scope";
 import { scopeCustomCSS } from "./highlighters/custom-css";
 
 interface CustomCSS { css: string; enabled: boolean }
@@ -49,6 +49,14 @@ export default class DynamicHighlightsPlugin extends Plugin {
     this.extensions = [this.staticHighlighter, this.styles];
     this.registerEditorExtension(this.extensions);
     this.initCSS();
+    let dark = document.body.classList.contains("theme-dark");
+    this.registerEvent(this.app.workspace.on("css-change", () => {
+      const next = document.body.classList.contains("theme-dark");
+      if (next === dark) return;
+      dark = next;
+      this.applySettingsIfChanged();
+      this.settingsTab.refreshTheme();
+    }));
     this.registerEvent(this.app.workspace.on("window-open", () => this.syncCustomCSS()));
     this.registerMarkdownPostProcessor((el, ctx) => {
       if (el.isConnected) { this.decorateReadingView(el, ctx); return; }
@@ -323,8 +331,10 @@ export default class DynamicHighlightsPlugin extends Plugin {
       const source = await this.app.vault.cachedRead(file);
       const targets = new Map<string, FirstOccurrenceTarget>();
       const excluded = excludedMarkdownLineRanges(source);
+      const headings = this.app.metadataCache?.getFileCache(file)?.headings?.map(({ position }) =>
+        ({ from: position.start.offset, to: position.end.offset })) ?? markdownHeadings(source);
       for (const match of firstMatchesByRule(source, this.getReadingRules(),
-        match => !overlapsExcludedRange(excluded, match.from, match.to)).values()) {
+        match => (match.rule.headings || !overlapsExcludedRange(headings, match.from, match.to)) && !overlapsExcludedRange(excluded, match.from, match.to)).values()) {
         const text = source.slice(match.from, match.to);
         targets.set(match.ruleId, { text, ordinal: countOccurrencesBefore(source, text, match.from) });
       }
@@ -370,7 +380,8 @@ export default class DynamicHighlightsPlugin extends Plugin {
       if (!isReadingText(block)) continue;
       const flat = flattenReadingBlock(block, blockSelector, excluded);
       if (!flat.text) continue;
-      const found = findMatches(flat.text, compiledRules, match => !flat.text.slice(match.from, match.to).includes("\u0000"));
+      const heading = block.closest("h1,h2,h3,h4,h5,h6");
+      const found = findMatches(flat.text, compiledRules, match => (!heading || !!match.rule.headings) && !flat.text.slice(match.from, match.to).includes("\u0000"));
       const located = onceTargets ? filterFirstOccurrenceMatches(found, flat.text, onceTargets, onceSource, sectionCharOffset) : found;
       const matches = located.filter(match => !match.rule.decorateOnce || !onceTargets?.has(match.ruleId) ||
         sectionCharOffset === null || !renderedOnceRules.has(match.ruleId));

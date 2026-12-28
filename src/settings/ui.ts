@@ -1,4 +1,4 @@
-import { App, ButtonComponent, Notice, PluginSettingTab, SettingDefinitionItem, SettingPage, TextComponent, ToggleComponent, setIcon } from "obsidian";
+import { App, ButtonComponent, Menu, Modal, SettingGroup, SearchComponent, Notice, PluginSettingTab, SettingDefinitionItem, SettingPage, TextComponent, ToggleComponent, setIcon } from "obsidian";
 import { attachGroupedReorder, GroupedReorderAction } from "./reorder";
 import DynamicHighlightsPlugin from "../main";
 import { localize, t } from "../i18n";
@@ -10,7 +10,7 @@ import { appearanceKeys, getEffectiveRule, repairGroupOrder, syncGroupedQueryOrd
 import { moveRuleGroup, moveRuleToGroup, moveRulesToGroup } from "./group-order";
 import { renderEditor } from "./rule-editor";
 import { renderAppearance } from "./appearance-editor";
-import { iconButton, renderPreview, ruleLabel } from "./ui-helpers";
+import { backToList, iconButton, renderPreview, ruleLabel } from "./ui-helpers";
 import { getBuiltinEmojiGroup, setBuiltinEmojiEnabled } from "./presets";
 import { renderBuiltinEmojiEditor } from "./builtin-editor";
 
@@ -21,18 +21,17 @@ export class SettingTab extends PluginSettingTab {
   private selectionAnchor: string | null = null;
   private selectionCount!: HTMLElement;
   private selectedGroupId: string | null = null;
-  private editorCollapsed = false;
+  private listTop = 0;
+  private scroller!: HTMLElement;
   private editing = false;
   private reorderCleanup?: () => void;
   private list!: HTMLElement;
   private editor!: HTMLElement;
   private layout!: HTMLElement;
-  private status?: HTMLElement;
   private count!: HTMLElement;
   private filter = "";
   private rows = new Map<string, HTMLElement>();
   private headers = new Map<string, HTMLElement>();
-  private revision = 0;
   private editorCleanup?: () => void;
   private documentCleanup?: () => void;
   private groupClickCleanup?: () => void;
@@ -43,7 +42,6 @@ export class SettingTab extends PluginSettingTab {
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
       { name: t("enabled"), desc: t("enabledDesc"), render: setting => {
-        this.saveOnHide = true;
         setting.addToggle(toggle => toggle.setValue(this.plugin.settings.enabled).onChange(value => {
           this.plugin.settings.enabled = value; this.changed(); this.refreshDomState();
         }));
@@ -55,6 +53,34 @@ export class SettingTab extends PluginSettingTab {
       } },
       { type: "page", name: localize("Decoration rules", "装饰规则"), desc: localize("Rules, groups, import and export.", "规则、分组与导入导出。"), page: () => new DecorationRulesPage(this) },
     ];
+  }
+  refreshTheme() {
+    if (this.rulesPage) { this.renderList(); this.renderEditor(true); }
+  }
+  private options(page: "groups" | "defaults") {
+    const modal = new Modal(this.app), config = this.plugin.settings.staticHighlighter;
+    modal.setTitle(page === "groups" ? localize("Manage groups", "分组管理") : localize("Global defaults", "全局默认规则"));
+    const draw = () => {
+      modal.contentEl.empty();
+      const list = new SettingGroup(modal.contentEl);
+      if (page === "groups") {
+        list.addSetting(row => void row.addButton(b => b.setButtonText(localize("New group", "新建分组")).setCta().onClick(() => { modal.close(); this.addGroup(); }))
+          .addButton(b => b.setButtonText(localize("Import groups", "导入分组")).onClick(() => { modal.close(); new ImportModal(this.app, this.plugin, true).open(); })));
+        const ids = repairGroupOrder(config);
+        ids.forEach((id, index) => list.addSetting(row => void row.setName(config.groups![id].name)
+          .addExtraButton(b => b.setIcon("arrow-up").setTooltip(t("up")).setDisabled(!index).onClick(() => { this.moveGroup(id, -1); draw(); }))
+          .addExtraButton(b => b.setIcon("arrow-down").setTooltip(t("down")).setDisabled(index === ids.length - 1).onClick(() => { this.moveGroup(id, 1); draw(); }))
+          .addButton(b => b.setButtonText(localize("Edit", "编辑")).onClick(() => { modal.close(); this.selectGroup(id); }))));
+      } else {
+        for (const key of ["decorateOnce", "headings"] as const) {
+          const once = key === "decorateOnce";
+          list.addSetting(row => void row.setName(once ? t("decorateOnce") : localize("Apply to headings", "作用于标题"))
+            .setDesc(once ? t("decorateOnceDesc") : localize("When off, inherited rules skip H1–H6.", "关闭时，跟随全局的规则跳过 H1–H6，正文不变。"))
+            .addToggle(b => b.setValue(!!config[key]).onChange(v => { config[key] = v; this.changed(); this.renderEditor(); })));
+        }
+      }
+    };
+    draw(); modal.open();
   }
   refresh(): void {
     this.refreshDomState(); this.rulesPage?.display();
@@ -72,28 +98,48 @@ export class SettingTab extends PluginSettingTab {
     this.reorderCleanup?.(); this.reorderCleanup = undefined;
     this.editorCleanup?.(); this.editorCleanup = undefined;
     this.documentCleanup?.(); this.documentCleanup = undefined;
-    this.status = undefined; this.rows.clear(); this.headers.clear();
+    this.rows.clear(); this.headers.clear();
   }
   renderRulesInto(root: HTMLElement, page: DecorationRulesPage) {
-    this.cleanup(); this.rulesPage = page; this.saveOnHide = true; root.empty(); root.addClass("keyword-decorator-settings");
-    this.documentCleanup = this.plugin.registerSettingsDocument(root.ownerDocument);
+    const top = this.rulesPage === page ? page.rootEl.scrollTop : 0;
+    this.scroller = page.rootEl;
+    this.cleanup(); this.rulesPage = page; root.empty(); root.addClass("keyword-decorator-settings");
+    // display() can run before Obsidian adopts the page into the settings window.
+    // Observe the title in its final document, after the native page is mounted.
+    let disposed = false;
+    let observer: ResizeObserver | undefined;
+    let unregister: (() => void) | undefined;
+    this.documentCleanup = () => { disposed = true; observer?.disconnect(); unregister?.(); };
+    queueMicrotask(() => {
+      if (disposed) return;
+      unregister = this.plugin.registerSettingsDocument(root.ownerDocument);
+      const title = page.rootEl.querySelector<HTMLElement>(".setting-page-titlebar");
+      const win = root.ownerDocument.defaultView;
+      if (!title || !win) return;
+      const update = () => {
+        const sticky = win.getComputedStyle(title).position === "sticky";
+        page.rootEl.setCssProps({ "--kd-title-height": (sticky ? title.offsetHeight : 0) + "px" });
+      };
+      observer = new win.ResizeObserver(update);
+      observer.observe(title);
+      update();
+    });
     root.toggleClass("is-paused", !this.plugin.settings.enabled);
-    const actions = root.createDiv("kd-toolbar").createDiv("kd-actions");
-    this.status = actions.createDiv({ cls: "kd-save-status", text: t("autosave"), attr: { role: "status", "aria-live": "polite" } });
-    iconButton(actions, "download", t("import"), () => new ImportModal(this.app, this.plugin).open());
-    iconButton(actions, "upload", t("export"), () => new ExportModal(this.app, this.plugin, "All", this.plugin.settings.staticHighlighter.queries, this.plugin.settings).open());
     root.createDiv({ cls: "kd-paused-banner", text: `${t("paused")} · ${t("pausedDesc")}` });
     this.layout = root.createDiv("kd-layout");
     const sidebar = this.layout.createDiv("kd-sidebar"), heading = sidebar.createDiv("kd-list-heading");
     heading.createSpan({ text: t("rules") }); this.count = heading.createSpan("kd-count");
     this.selectionCount = heading.createSpan({ cls: "kd-selection-count", attr: { role: "status", "aria-live": "polite" } });
-    const buttons = sidebar.createDiv("kd-list-actions");
-    new ButtonComponent(buttons).setButtonText(t("newRule")).setCta().onClick(() => this.addRule());
-    iconButton(buttons, "list-plus", t("bulk"), () => this.bulkAdd());
-    iconButton(buttons, "folder-plus", localize("New group", "新建分组"), () => this.addGroup());
-    iconButton(buttons, "folder-input", localize("Import groups", "导入分组"), () => new ImportModal(this.app, this.plugin, true).open());
-    const search = new TextComponent(sidebar).setPlaceholder(t("search")).setValue(this.filter).onChange(value => { this.filter = value; this.renderList(); });
-    search.inputEl.addClass("kd-filter"); search.inputEl.setAttribute("aria-label", t("search"));
+    const searchBar = sidebar.createDiv("kd-search");
+    const search = new SearchComponent(searchBar).setPlaceholder(t("search")).setValue(this.filter).onChange(value => { this.filter = value; this.renderList(); });
+    search.inputEl.setAttribute("aria-label", t("search"));
+    const tools = sidebar.createDiv("kd-list-actions");
+    new ButtonComponent(tools).setButtonText(t("newRule")).setCta().onClick(() => this.addRule());
+    new ButtonComponent(tools).setButtonText(localize("Global defaults", "全局默认规则")).onClick(() => this.options("defaults"));
+    new ButtonComponent(tools).setButtonText(t("bulk")).onClick(() => this.bulkAdd());
+    new ButtonComponent(tools).setButtonText(localize("Manage groups", "分组管理")).onClick(() => this.options("groups"));
+    iconButton(tools, "download", t("import"), () => new ImportModal(this.app, this.plugin).open());
+    iconButton(tools, "upload", t("export"), () => new ExportModal(this.app, this.plugin, "All", this.plugin.settings.staticHighlighter.queries, this.plugin.settings).open());
     this.list = sidebar.createDiv({ cls: "kd-rule-list", attr: { role: "list" } });
     sidebar.createDiv({ cls: "kd-caption kd-priority", text: t("priority") });
     this.editor = this.layout.createDiv("kd-editor");
@@ -108,33 +154,39 @@ export class SettingTab extends PluginSettingTab {
       this.selectedGroupId = selected.groupId!; this.selectedRuleId = null;
     }
     this.renderList(); this.renderEditor(); this.syncVisibility();
+    this.scroller.scrollTop = top;
   }
   changed() {
     this.saveOnHide = true;
-    const revision = ++this.revision;
-    this.status?.setText(t("saving"));
-    void this.plugin.settingsChanged().then(() => { if (revision === this.revision) this.status?.setText(t("saved")); }, () => this.status?.setText(t("failed")));
+    void this.plugin.settingsChanged().catch(() => new Notice(t("failed")));
     if (this.selectedRuleId) this.updateRow(this.selectedRuleId);
   }
   private syncVisibility() {
-    this.layout.toggleClass("is-list-only", this.editorCollapsed);
-    this.layout.toggleClass("is-editing", this.editing && !this.editorCollapsed);
+    this.layout.toggleClass("is-editing", this.editing);
   }
-  private collapseEditor() { this.editorCollapsed = true; this.editing = false; this.syncVisibility(); }
+  private beginEdit() {
+    if (!this.editing) this.listTop = this.scroller.scrollTop;
+    this.editing = true;
+  }
+  private collapseEditor() {
+    this.editing = false;
+    this.syncVisibility();
+    this.scroller.scrollTop = this.listTop;
+  }
   private selectRule(id: string) {
     this.groupClickCleanup?.(); this.groupClickCleanup = undefined;
     const config = this.plugin.settings.staticHighlighter, rule = config.queries[id];
     if (rule && getBuiltinEmojiGroup(config, rule.groupId)?.ruleId === id) { this.selectGroup(rule.groupId!); return; }
     this.selectedRuleIds = new Set([id]); this.selectionAnchor = id;
-    this.selectedRuleId = id; this.selectedGroupId = null; this.editorCollapsed = false; this.editing = true;
-    this.updateSelection(); this.renderEditor(); this.syncVisibility();
+    this.selectedRuleId = id; this.selectedGroupId = null; this.beginEdit();
+    this.updateSelection(); this.renderEditor(); this.syncVisibility(); this.scroller.scrollTop = 0;
   }
   private selectGroup(id: string) {
     this.groupClickCleanup?.(); this.groupClickCleanup = undefined;
-    if (this.selectedGroupId === id && this.editing && !this.editorCollapsed) return;
+    if (this.selectedGroupId === id && this.editing) return;
     this.selectedRuleIds.clear(); this.selectionAnchor = null;
-    this.selectedGroupId = id; this.selectedRuleId = null; this.editorCollapsed = false; this.editing = true;
-    this.updateSelection(); this.renderEditor(); this.syncVisibility();
+    this.selectedGroupId = id; this.selectedRuleId = null; this.beginEdit();
+    this.updateSelection(); this.renderEditor(); this.syncVisibility(); this.scroller.scrollTop = 0;
   }
   private queueGroupSelection(id: string, event: MouseEvent) {
     this.groupClickCleanup?.(); this.groupClickCleanup = undefined;
@@ -160,12 +212,13 @@ export class SettingTab extends PluginSettingTab {
     this.updateSelection(); this.changed();
   }
   private revealListItem(el?: HTMLElement) {
-    if (!el) return;
-    const bounds = this.list.getBoundingClientRect(), item = el.getBoundingClientRect();
-    const delta = item.top < bounds.top ? item.top - bounds.top : item.bottom > bounds.bottom ? item.bottom - bounds.bottom : 0;
+    if (!el || this.editing) return;
+    const bounds = this.scroller.getBoundingClientRect(), item = el.getBoundingClientRect();
+    const top = Math.max(bounds.top, this.layout.querySelector(".kd-search")!.getBoundingClientRect().bottom);
+    const delta = item.top < top ? item.top - top : item.bottom > bounds.bottom ? item.bottom - bounds.bottom : 0;
     if (!delta) return;
     const reduceMotion = this.list.ownerDocument.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    this.list.scrollTo({ top: this.list.scrollTop + delta, behavior: reduceMotion ? "auto" : "smooth" });
+    this.scroller.scrollTo({ top: this.scroller.scrollTop + delta, behavior: reduceMotion ? "auto" : "smooth" });
   }
   private visibleRuleIds(): string[] {
     return [...this.rows].filter(([, row]) => !row.closest(".is-collapsed")).map(([id]) => id);
@@ -199,7 +252,7 @@ export class SettingTab extends PluginSettingTab {
     this.updateSelection(); this.renderEditor();
   }
   private renderList() {
-    const scrollTop = this.list.scrollTop;
+    const scrollTop = this.scroller.scrollTop;
     this.reorderCleanup?.(); this.list.empty(); this.rows.clear(); this.headers.clear();
     const config = this.plugin.settings.staticHighlighter, groups = config.groups || {};
     this.count.setText(String(config.queryOrder.filter(id => config.queries[id]?.queryMode !== "emoji-shortcodes" || !getBuiltinEmojiGroup(config, config.queries[id]?.groupId)).length));
@@ -218,6 +271,7 @@ export class SettingTab extends PluginSettingTab {
         if (group && groupId) {
           header.toggleClass("is-selected", this.selectedGroupId === groupId); header.toggleClass("is-disabled", group.enabled === false || builtin?.rule.enabled === false);
           const grip = header.createEl("button", { cls: "kd-group-grip clickable-icon", attr: { "aria-label": localize("Drag group", "拖动分组") } }); setIcon(grip, "grip-vertical");
+          grip.addEventListener("click", event => { if (!event.detail) this.options("groups"); });
           grip.addEventListener("keydown", event => { if (event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); this.moveGroup(groupId, event.key === "ArrowUp" ? -1 : 1); this.headers.get(groupId)?.querySelector<HTMLButtonElement>(".kd-group-grip")?.focus(); } });
           if (builtin) setIcon(header.createSpan({ cls: "kd-builtin-icon", attr: { "aria-hidden": "true" } }), "smile");
           else {
@@ -231,6 +285,7 @@ export class SettingTab extends PluginSettingTab {
             title.addEventListener("dblclick", event => { event.preventDefault(); this.toggleGroupCollapsed(groupId); });
           }
           header.createSpan({ cls: "kd-count", text: builtin ? localize("Built-in", "内置") : String(ids.length) });
+          iconButton(header, builtin ? "settings" : "palette", builtin ? localize("Settings", "设置") : localize("Group style", "分组样式"), () => this.selectGroup(groupId));
           new ToggleComponent(header).setValue(group.enabled !== false && (!builtin || builtin.rule.enabled !== false)).onChange(value => {
             if (builtin) setBuiltinEmojiEnabled(config, groupId, value); else group.enabled = value;
             this.changed(); this.renderList();
@@ -248,11 +303,15 @@ export class SettingTab extends PluginSettingTab {
     };
     drawGroup();
     for (const id of repairGroupOrder(config)) drawGroup(id);
-    if (!this.rows.size && !Object.keys(groups).length) this.list.createDiv({ cls: "kd-list-empty kd-caption", text: t("noResults") });
+    if (filter) this.count.setText(this.rows.size + " / " + this.count.textContent);
+    if (!this.list.childElementCount || (!this.rows.size && !Object.keys(groups).length)) {
+      const empty = this.list.createDiv({ cls: "kd-list-empty kd-caption", text: t("noResults") });
+      if (filter) new ButtonComponent(empty).setButtonText(localize("Clear search", "清空搜索")).onClick(() => { this.filter = ""; this.refresh(); });
+    }
     const visibleIds = new Set(this.visibleRuleIds());
     for (const id of this.selectedRuleIds) if (!visibleIds.has(id)) this.selectedRuleIds.delete(id);
     this.updateSelection();
-    this.list.scrollTop = scrollTop;
+    this.scroller.scrollTop = scrollTop;
     this.reorderCleanup = attachGroupedReorder(this.list, true, action => this.commitDrop(action), this.app.keymap, id => {
       if (!this.selectedRuleIds.has(id)) {
         this.selectedRuleIds = new Set([id]); this.selectionAnchor = id; this.selectedRuleId = id; this.selectedGroupId = null;
@@ -260,15 +319,34 @@ export class SettingTab extends PluginSettingTab {
         this.updateSelection(); this.renderEditor();
       }
       return this.visibleRuleIds().filter(key => this.selectedRuleIds.has(key));
-    });
+    }, (kind, id, event) => this.priorityMenu(kind, id, event));
+  }
+  private priorityMenu(kind: "rule" | "group", id: string, event: MouseEvent) {
+    if (kind === "group") { this.options("groups"); return; }
+    const config = this.plugin.settings.staticHighlighter;
+    const groupId = config.queries[id].groupId;
+    const members = config.queryOrder.filter(key => config.queries[key].groupId === groupId);
+    const menu = new Menu();
+    menu.addItem(item => item.setTitle(t("up")).setIcon("arrow-up").setDisabled(members[0] === id).onClick(() => this.move(id, -1)));
+    menu.addItem(item => item.setTitle(t("down")).setIcon("arrow-down").setDisabled(members[members.length - 1] === id).onClick(() => this.move(id, 1)));
+    menu.addSeparator();
+    for (const target of [undefined, ...repairGroupOrder(config)]) {
+      if (target === groupId || getBuiltinEmojiGroup(config, target)) continue;
+      const name = target ? config.groups![target].name : localize("Ungrouped", "未分组");
+      menu.addItem(item => item.setTitle(localize("Move to ", "移动到 ") + name).setIcon("folder").onClick(() =>
+        this.commitDrop({ type: "rule", id, groupId: target })));
+    }
+    menu.showAtMouseEvent(event);
   }
   private renderRow(parent: HTMLElement, id: string) {
     const rule = this.plugin.settings.staticHighlighter.queries[id];
     const row = parent.createDiv({ cls: "kd-rule", attr: { "data-id": id, role: "listitem" } });
     const grip = row.createEl("button", { cls: "kd-grip clickable-icon", attr: { "aria-label": t("drag") } }); setIcon(grip, "grip-vertical");
+    grip.addEventListener("click", event => { if (!event.detail) this.priorityMenu("rule", id, event); });
     grip.addEventListener("keydown", event => { if (event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); this.move(id, event.key === "ArrowUp" ? -1 : 1); this.rows.get(id)?.querySelector<HTMLButtonElement>(".kd-grip")?.focus(); } });
     const select = row.createEl("button", { cls: "kd-select" }); select.createDiv("kd-rule-name"); select.createDiv("kd-rule-sample");
     select.addEventListener("click", event => this.selectWithModifiers(id, event));
+    iconButton(row, "pencil", localize("Edit rule", "编辑规则"), () => this.selectRule(id));
     new ToggleComponent(row).setValue(rule.enabled !== false).onChange(value => {
       rule.enabled = value; this.changed(); this.updateRow(id);
       if (rule.queryMode === "emoji-shortcodes" && this.selectedRuleId === id) this.renderEditor();
@@ -282,10 +360,23 @@ export class SettingTab extends PluginSettingTab {
     row.toggleClass("is-selected", this.selectedRuleIds.has(id)); row.toggleClass("is-disabled", effective.enabled === false);
     const select = row.querySelector<HTMLButtonElement>(".kd-select")!;
     select.setAttribute("aria-pressed", String(this.selectedRuleIds.has(id))); select.querySelector<HTMLElement>(".kd-rule-name")!.setText(ruleLabel(rule));
+    if (rule.headings !== undefined) select.querySelector<HTMLElement>(".kd-rule-name")!.createSpan({ cls: "kd-caption", text: rule.headings ? localize(" · Headings on", " · 标题开") : localize(" · Headings off", " · 标题关") });
     const sample = select.querySelector<HTMLElement>(".kd-rule-sample")!;
     sample.addClass(`kd-rule-${id}`.replace(/[^a-zA-Z0-9_-]/g, "-")); renderPreview(sample, this.app, effective);
   }
-  private renderEditor() {
+  private renderEditor(preserve = false) {
+    const editor = this.editor;
+    const top = this.scroller.scrollTop;
+    const active = editor.ownerDocument.activeElement;
+    const controls = () => Array.from(editor.querySelectorAll<HTMLElement>("button, input, select:not(.is-measuring), textarea, .extra-setting-button, .checkbox-container"));
+    const index = preserve && active && editor.contains(active) ? controls().indexOf(active as HTMLElement) : -1;
+    const expanded = preserve && editor.querySelector(".kd-advanced [aria-expanded=true]");
+    this.drawEditor();
+    if (expanded) editor.querySelector<HTMLElement>(".kd-advanced [aria-expanded=false]")?.click();
+    if (index >= 0) controls()[index]?.focus({ preventScroll: true });
+    this.scroller.scrollTop = top;
+  }
+  private drawEditor() {
     this.editorCleanup?.(); this.editorCleanup = undefined; this.editor.empty();
     const config = this.plugin.settings.staticHighlighter;
     if (this.selectedGroupId && config.groups?.[this.selectedGroupId]) { this.renderGroupEditor(this.selectedGroupId, config.groups[this.selectedGroupId]); return; }
@@ -298,13 +389,13 @@ export class SettingTab extends PluginSettingTab {
     }
     this.editorCleanup = renderEditor(this.editor, this.app, rule, {
       changed: () => { this.changed(); if (rule.queryMode === "emoji-shortcodes") this.renderList(); }, back: () => this.collapseEditor(), duplicate: () => this.addRule(rule), remove: () => this.removeRule(), move: delta => this.move(this.selectedRuleId!, delta),
-      groupChanged: () => { syncGroupedQueryOrder(config); this.changed(); this.renderList(); this.renderEditor(); }, refresh: () => this.renderEditor(),
-    }, { groups: Object.fromEntries(Object.entries(config.groups ?? {}).filter(([id]) => !getBuiltinEmojiGroup(config, id))), groupOrder: repairGroupOrder(config), ruleId: this.selectedRuleId || undefined });
+      groupChanged: () => { syncGroupedQueryOrder(config); this.changed(); this.renderList(); this.renderEditor(); }, refresh: () => this.renderEditor(true),
+    }, { once: config.decorateOnce, headings: config.headings, groups: Object.fromEntries(Object.entries(config.groups ?? {}).filter(([id]) => !getBuiltinEmojiGroup(config, id))), groupOrder: repairGroupOrder(config), ruleId: this.selectedRuleId || undefined });
   }
   private renderGroupEditor(id: string, group: RuleGroup) {
     const config = this.plugin.settings.staticHighlighter, builtin = getBuiltinEmojiGroup(config, id);
     const header = this.editor.createDiv("kd-editor-toolbar");
-    iconButton(header, "panel-right-close", localize("Collapse settings", "收起设置"), () => this.collapseEditor()).buttonEl.addClass("kd-back");
+    backToList(header, () => this.collapseEditor());
     const buttons = header.createDiv("kd-actions");
     iconButton(buttons, "folder-output", localize("Export group", "导出分组"), () => new ExportModal(this.app, this.plugin, group.name, config.queries, this.plugin.settings, id).open());
     const order = repairGroupOrder(this.plugin.settings.staticHighlighter), index = order.indexOf(id);
@@ -312,6 +403,7 @@ export class SettingTab extends PluginSettingTab {
     iconButton(buttons, "arrow-down", t("down"), () => this.moveGroup(id, 1)).setDisabled(index >= order.length - 1);
     if (builtin) {
       renderBuiltinEmojiEditor(this.editor, this.app, builtin.rule, {
+        once: group.style?.decorateOnce ?? config.decorateOnce, headings: config.headings, refresh: () => this.renderEditor(true),
         effective: () => getEffectiveRule(builtin.rule, config.groups),
         enabled: () => group.enabled !== false && builtin.rule.enabled !== false,
         setEnabled: enabled => setBuiltinEmojiEnabled(config, id, enabled),
@@ -322,12 +414,13 @@ export class SettingTab extends PluginSettingTab {
     iconButton(buttons, "trash-2", localize("Remove group, keep rules", "删除分组，保留规则"), () => this.removeGroup(id)).buttonEl.addClass("kd-delete");
     const input = new TextComponent(this.editor).setValue(group.name).setPlaceholder(localize("Group name", "分组名称")).onChange(value => { group.name = value; this.changed(); this.renderList(); });
     input.inputEl.addClass("kd-name-input"); input.inputEl.setAttribute("aria-label", localize("Group name", "分组名称"));
-    this.editor.createDiv({ cls: "kd-caption kd-group-description", text: localize("Rules inherit unset values from this group. Each rule can override individual values.", "规则未配置的样式会继承这里的设置；每条规则都可以单独覆盖。") });
-    const preview = this.editor.createDiv("kd-live-preview kd-preview-area");
+    this.editor.createDiv({ cls: "kd-caption kd-group-description", text: localize("Rules inherit these settings unless overridden.", "单条规则可覆盖分组设置。") });
+    const preview = this.editor.createDiv("kd-preview-area").createDiv("kd-live-preview");
+    header.after(preview.parentElement!);
     const previewRule = () => ({ query: localize("Group preview", "分组样式预览"), regex: false, ...group.style });
     renderPreview(preview, this.app, previewRule());
-    group.style ??= {};
-    this.editorCleanup = renderAppearance(this.editor, this.app, group.style, () => { renderPreview(preview, this.app, previewRule()); this.changed(); this.renderList(); });
+    const style = group.style ?? {};
+    this.editorCleanup = renderAppearance(this.editor, this.app, style, () => { group.style = style; renderPreview(preview, this.app, previewRule()); this.changed(); this.renderList(); }, { once: config.decorateOnce, refresh: () => this.renderEditor(true) });
   }
   private addRule(template?: SearchQuery) {
     const config = this.plugin.settings.staticHighlighter, id = `rule-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -336,9 +429,9 @@ export class SettingTab extends PluginSettingTab {
     const rule: SearchQuery = template ? { ...structuredClone(template), name: `${ruleLabel(template)} (${t("copy")})` } : { query: "", regex: false, queryMode: "keywords", enabled: true, ...(groupId ? { groupId } : {}) };
     const index = template && this.selectedRuleId ? config.queryOrder.indexOf(this.selectedRuleId) + 1 : config.queryOrder.length;
     config.queries[id] = rule; config.queryOrder.splice(index, 0, id); syncGroupedQueryOrder(config);
-    this.selectedRuleId = id; this.selectedGroupId = null; this.filter = ""; this.editing = true; this.editorCollapsed = false;
+    this.selectedRuleId = id; this.selectedGroupId = null; this.filter = ""; this.beginEdit();
     this.selectedRuleIds = new Set([id]); this.selectionAnchor = id;
-    this.refresh(); this.changed(); this.editor.querySelector<HTMLTextAreaElement>(".kd-query-input")?.focus();
+    this.refresh(); this.scroller.scrollTop = 0; this.changed(); this.editor.querySelector<HTMLTextAreaElement>(".kd-query-input")?.focus();
   }
   private addGroup() {
     const config = this.plugin.settings.staticHighlighter; config.groups ??= {};
@@ -352,7 +445,7 @@ export class SettingTab extends PluginSettingTab {
     const config = this.plugin.settings.staticHighlighter, id = this.selectedRuleId!, rule = config.queries[id], index = config.queryOrder.indexOf(id);
     delete config.queries[id]; config.queryOrder.splice(index, 1); this.selectedRuleId = config.queryOrder[Math.min(index, config.queryOrder.length - 1)] || null;
     this.selectedRuleIds = new Set(this.selectedRuleId ? [this.selectedRuleId] : []); this.selectionAnchor = this.selectedRuleId;
-    this.refresh(); this.changed(); this.undoNotice(t("deleted"), () => { config.queries[id] = rule; config.queryOrder.splice(Math.min(index, config.queryOrder.length), 0, id); syncGroupedQueryOrder(config); this.renderList(); this.selectRule(id); this.changed(); });
+    this.collapseEditor(); this.refresh(); this.changed(); this.undoNotice(t("deleted"), () => { config.queries[id] = rule; config.queryOrder.splice(Math.min(index, config.queryOrder.length), 0, id); syncGroupedQueryOrder(config); this.renderList(); this.selectRule(id); this.changed(); });
   }
   private removeGroup(id: string) {
     const config = this.plugin.settings.staticHighlighter, group = config.groups?.[id]; if (!group) return;
@@ -360,13 +453,13 @@ export class SettingTab extends PluginSettingTab {
     const originals = Object.fromEntries(Object.entries(config.queries).filter(([, rule]) => rule.groupId === id).map(([key, rule]) => [key, structuredClone(rule)]));
     for (const key of Object.keys(originals)) {
       const rule = config.queries[key], effective = getEffectiveRule(rule, config.groups);
-      for (const field of appearanceKeys) if (rule[field] === undefined && effective[field] !== undefined) Object.assign(rule, { [field]: effective[field] });
+      for (const field of appearanceKeys) if (rule[field] === undefined && group.style?.[field] !== undefined) Object.assign(rule, { [field]: effective[field] });
       delete rule.groupId;
     }
     delete config.groups![id]; config.groupOrder = groupOrder.filter(key => key !== id); syncGroupedQueryOrder(config);
     this.selectedGroupId = null; this.selectedRuleId = config.queryOrder[0] || null;
     this.selectedRuleIds = new Set(this.selectedRuleId ? [this.selectedRuleId] : []); this.selectionAnchor = this.selectedRuleId;
-    this.refresh(); this.changed();
+    this.collapseEditor(); this.refresh(); this.changed();
     this.undoNotice(localize("Group removed; rules kept.", "分组已删除，规则已保留。"), () => { config.groups ??= {}; config.groups[id] = group; config.groupOrder = groupOrder; for (const [key, rule] of Object.entries(originals)) if (config.queries[key]) config.queries[key] = rule; config.queryOrder = order.filter(key => !!config.queries[key]); for (const key of Object.keys(config.queries)) if (!config.queryOrder.includes(key)) config.queryOrder.push(key); this.renderList(); this.selectGroup(id); this.changed(); });
   }
   private undoNotice(text: string, undoAction: () => void) {
@@ -395,13 +488,16 @@ export class SettingTab extends PluginSettingTab {
     this.revealListItem(action.type === "group" ? this.headers.get(action.id) : this.rows.get(action.id));
   }
   private bulkAdd() {
-    const config = this.plugin.settings.staticHighlighter, template = this.selectedRuleId ? getEffectiveRule(config.queries[this.selectedRuleId], config.groups) : undefined;
+    const config = this.plugin.settings.staticHighlighter;
+    const selected = this.selectedRuleId ? config.queries[this.selectedRuleId] : undefined;
+    const template = selected ? getEffectiveRule(selected, config.groups) : undefined;
+    if (template && selected?.decorateOnce === undefined && config.groups?.[selected?.groupId || ""]?.style?.decorateOnce === undefined) delete template.decorateOnce;
     new BulkAddModal(this.app, (rules, order, groups, groupOrder) => {
       const previous = new Set(Object.keys(this.plugin.settings.staticHighlighter.queries));
       this.plugin.settings = appendBulkRules(this.plugin.settings, rules, order, groups, groupOrder);
       this.selectedRuleId = this.plugin.settings.staticHighlighter.queryOrder.find(id => !previous.has(id)) || this.selectedRuleId;
       this.selectedRuleIds = new Set(this.selectedRuleId ? [this.selectedRuleId] : []); this.selectionAnchor = this.selectedRuleId;
-      this.selectedGroupId = null; this.editing = true; this.editorCollapsed = false; this.refresh(); this.changed();
+      this.selectedGroupId = null; this.beginEdit(); this.refresh(); this.scroller.scrollTop = 0; this.changed();
     }, template, config.queryOrder).open();
   }
 }

@@ -18,6 +18,7 @@ function readingFixture(source: string, queries: SearchQueries) {
   const plugin = new DynamicHighlightsPlugin(app, { id: "test", name: "Test", version: "0", minAppVersion: "1.13", author: "Test", description: "Test" });
   plugin.settings = normalizeSettings({ staticHighlighter: { queries, queryOrder: Object.keys(queries) } });
   return {
+    plugin, preview,
     async section(text: string | string[], lineStart: number | null) {
       const root = preview.createDiv();
       for (const paragraph of typeof text === "string" ? [text] : text) root.createEl("p", { text: paragraph });
@@ -91,4 +92,17 @@ void test("once targets are not repeated across multiple blocks in the same rend
   const fixture = readingFixture("博士\n\n博士", { doctor: { query: "博士", regex: false, decorateOnce: true } });
   const root = await fixture.section(["博士", "博士"], 0);
   assert.equal(root.querySelectorAll(".kd-rule-doctor").length, 1);
+});
+
+void test("heading exemptions precede priority and leave the first body match eligible", async () => {
+  const fixture = readingFixture("# word\nword word", {
+    body: { query: "word", regex: false, decorateOnce: true },
+    title: { query: "word", regex: false, headings: true },
+  });
+  const root = fixture.preview.createDiv();
+  for (let level = 1; level <= 6; level++) root.createEl(("h" + level) as "h1").createEl("strong", { text: "word" });
+  fixture.plugin.decorateReadingView(root);
+  assert.equal(root.querySelectorAll(".kd-rule-body").length, 0);
+  assert.equal(root.querySelectorAll(".kd-rule-title").length, 6);
+  assert.equal((await fixture.section("word word", 1)).querySelectorAll(".kd-rule-body").length, 1);
 });

@@ -14,6 +14,12 @@ export const queriesSchema = {
         name: {
           type: "string",
         },
+        headings: { type: "boolean" },
+        splitColors: { type: "boolean" },
+        lightColor: { type: ["null", "string"] },
+        darkColor: { type: ["null", "string"] },
+        lightTextColor: { type: ["null", "string"] },
+        darkTextColor: { type: ["null", "string"] },
         color: {
           type: ["null", "string"],
         },

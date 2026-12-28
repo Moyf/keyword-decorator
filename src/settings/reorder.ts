@@ -82,10 +82,21 @@ export type GroupedReorderAction =
   | { type: "group"; id: string; beforeGroupId?: string };
 
 /** Pointer sorting for grouped rule lists. The DOM is only used to calculate a drop; it is never reordered here. */
-export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit: (action: GroupedReorderAction) => void, keymap: Keymap, selectedIds: (id: string) => string[] = id => [id]): () => void {
-  const doc = list.ownerDocument;
-  if (!doc.defaultView) return () => undefined;
-  const win = doc.defaultView;
+export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit: (action: GroupedReorderAction) => void, keymap: Keymap, selectedIds: (id: string) => string[] = id => [id], tap?: (kind: "rule" | "group", id: string, event: PointerEvent) => void): () => void {
+  // Obsidian may adopt the page into a separate window after display().
+  let doc: Document;
+  let win: Window;
+  const host = () => list.closest<HTMLElement>(".keyword-decorator-rules-page") ?? list;
+
+  function viewport() {
+    const page = host(), rect = page.getBoundingClientRect();
+    const search = page.querySelector<HTMLElement>(".kd-search");
+    const title = page.querySelector<HTMLElement>(".setting-page-titlebar");
+    const start = Math.max(0, rect.top, title?.getBoundingClientRect().bottom ?? 0);
+    // At scrollTop 0 the heading pushes the search bar down under the pointer.
+    const top = Math.max(start, search?.getBoundingClientRect().bottom ?? 0);
+    return { start, top, bottom: Math.min(rect.bottom, win.innerHeight), left: rect.left, right: rect.right };
+  }
 
   type Drag = { kind: "rule" | "group"; el: HTMLElement; id: string; ids: string[]; elements: HTMLElement[] };
   let drag: Drag | null = null;
@@ -121,15 +132,30 @@ export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit
   function updateDrop(x: number, y: number) {
     if (!drag) return;
     clearMarks();
-    const point = doc.elementFromPoint(x, y);
-    if (!point || !list.contains(point)) return;
+    const bounds = viewport(), rect = list.getBoundingClientRect();
+    if (x < bounds.left || x >= bounds.right || y < bounds.start || y >= bounds.bottom) return;
+    y = Math.max(y, bounds.top);
+    // Snap whitespace between rows and at the two ends to the closest valid target.
+    const blocks = groups().filter(g => !g.classList.contains("kd-builtin-group"));
+    const nearest = (nodes: HTMLElement[]) => nodes.find(node => node.getBoundingClientRect().bottom >= y) ?? nodes[nodes.length - 1];
+    const point = doc.elementFromPoint(Math.max(rect.left + 2, Math.min(x, rect.right - 2)), y);
+    const block = point && list.contains(point) ? point.closest<HTMLElement>(".kd-group") : null;
+    const candidates = drag.kind === "rule" ? blocks : namedGroups();
+    const targetGroup = block ?? candidates.find((group, index) => {
+      const next = candidates[index + 1];
+      return !next || y < (group.getBoundingClientRect().bottom + next.getBoundingClientRect().top) / 2;
+    });
+    if (!targetGroup || !list.contains(targetGroup)) return;
 
     if (drag.kind === "rule") {
-      const targetRow = point.closest<HTMLElement>(".kd-rule");
+      if (targetGroup.classList.contains("kd-builtin-group")) return;
+      const items = targetGroup.querySelector<HTMLElement>(":scope > .kd-group-items");
+      if (!items) return;
+      const rows = rowsIn(targetGroup);
+      const targetRow = !items.classList.contains("is-collapsed") && rows.length
+        ? nearest(rows) : undefined;
       if (targetRow && drag.elements.includes(targetRow)) return;
       if (targetRow && list.contains(targetRow)) {
-        const targetGroup = targetRow.closest<HTMLElement>(".kd-group");
-        if (!targetGroup) return;
         const targetRows = rowsIn(targetGroup).filter(row => !drag!.elements.includes(row));
         const index = targetRows.indexOf(targetRow);
         const before = y < targetRow.getBoundingClientRect().top + targetRow.getBoundingClientRect().height / 2;
@@ -140,22 +166,14 @@ export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit
         return;
       }
 
-      const targetGroup = point.closest<HTMLElement>(".kd-group");
-      if (targetGroup && list.contains(targetGroup)) {
-        const items = targetGroup.querySelector<HTMLElement>(":scope > .kd-group-items");
-        if (items && (point.closest(".kd-group-header") || items.contains(point))) {
-          mark(targetGroup.querySelector<HTMLElement>(":scope > .kd-group-header") ?? items, "kd-drop-inside", { type: "rule", id: drag.id, ids: drag.ids, groupId: groupId(targetGroup) });
-        }
-      }
+      mark(targetGroup.querySelector<HTMLElement>(":scope > .kd-group-header") ?? items, "kd-drop-inside",
+        { type: "rule", id: drag.id, ids: drag.ids, groupId: groupId(targetGroup) });
       return;
     }
 
-    const targetGroup = point.closest<HTMLElement>(".kd-group");
-    if (targetGroup && targetGroup !== drag.el && namedGroups().includes(targetGroup)) {
+    if (targetGroup !== drag.el && namedGroups().includes(targetGroup)) {
       const header = targetGroup.querySelector<HTMLElement>(":scope > .kd-group-header");
       if (!header) return;
-      // A group handle reorders blocks only when hovering another group header.
-      if (!header.contains(point)) return;
       const rest = namedGroups().filter(group => group !== drag!.el);
       const index = rest.indexOf(targetGroup);
       const before = y < header.getBoundingClientRect().top + header.getBoundingClientRect().height / 2;
@@ -166,11 +184,15 @@ export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit
 
   function scroll() {
     if (!drag || !dragging) return;
-    const rect = list.getBoundingClientRect();
-    const speed = lastY < rect.top + 30 ? -10 : lastY > rect.bottom - 30 ? 10 : 0;
-    if (speed) {
-      list.scrollTop += speed;
-      updateDrop(lastX, lastY);
+    const { start, top, bottom, left, right } = viewport();
+    const edge = Math.min(48, (bottom - top) / 4);
+    if (lastX >= left && lastX < right && lastY >= start && lastY < bottom) {
+      const speed = lastY < top + edge ? -12 : lastY > bottom - edge ? 12 : 0;
+      if (speed) {
+        const page = host(), previous = page.scrollTop;
+        page.scrollTop += speed;
+        if (page.scrollTop !== previous) updateDrop(lastX, lastY);
+      }
     }
     frame = win.requestAnimationFrame(scroll);
   }
@@ -220,7 +242,9 @@ export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit
     lastX = event.clientX;
     lastY = event.clientY;
     if (dragging) updateDrop(lastX, lastY);
+    const pressed = dragging ? null : drag;
     finish(false);
+    if (pressed) tap?.(pressed.kind, pressed.id, event);
   }
 
   function cancelPointer(event: PointerEvent) {
@@ -239,6 +263,9 @@ export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit
     const handle = (target as Element).closest(".kd-grip, .kd-group-grip");
     if (!handle || !list.contains(handle)) return;
 
+    doc = list.ownerDocument;
+    if (!doc.defaultView) return;
+    win = doc.defaultView;
     const row = handle.closest<HTMLElement>(".kd-rule");
     const group = handle.closest<HTMLElement>(".kd-group");
     if (row) {
@@ -250,6 +277,7 @@ export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit
     } else return;
 
     event.preventDefault();
+    event.stopPropagation();
     pointer = event.pointerId;
     startX = lastX = event.clientX;
     startY = lastY = event.clientY;
@@ -271,11 +299,11 @@ export function attachGroupedReorder(list: HTMLElement, enabled: boolean, commit
     win.addEventListener("blur", cancelWindow);
   }
 
-  list.addEventListener("pointerdown", down);
+  list.addEventListener("pointerdown", down, true);
   return () => {
     if (disposed) return;
     disposed = true;
     finish(true);
-    list.removeEventListener("pointerdown", down);
+    list.removeEventListener("pointerdown", down, true);
   };
 }

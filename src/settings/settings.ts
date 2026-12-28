@@ -17,6 +17,12 @@ export interface SearchQuery {
   query: string;
   class?: string;
   name?: string;
+  headings?: boolean;
+  splitColors?: boolean;
+  lightColor?: string | null;
+  darkColor?: string | null;
+  lightTextColor?: string | null;
+  darkTextColor?: string | null;
   color?: string | null;
   textColor?: string | null;
   fontWeight?: string;
@@ -54,6 +60,8 @@ export interface SearchQueries {
 export interface StaticHighlightOptions {
   queries: SearchQueries;
   queryOrder: string[];
+  decorateOnce?: boolean;
+  headings?: boolean;
   decorateInSourceMode?: boolean;
   groups?: Record<string, RuleGroup>;
   groupOrder?: string[];
@@ -122,9 +130,9 @@ export function normalizeSearchQuery(value: unknown): SearchQuery | null {
     queryMode: mode,
   };
   const knownFields = new Set([
-    "query", "regex", "queryMode", "hideText", "imageWidth", "imageHeight", "imageCornerRadius", "class", "name", "color", "textColor",
+    "headings", "query", "regex", "queryMode", "hideText", "imageWidth", "imageHeight", "imageCornerRadius", "class", "name", "color", "textColor", "lightColor", "darkColor", "lightTextColor", "darkTextColor",
     "fontWeight", "italic", "underline", "prefixType", "prefixValue", "css", "enabled", "mark", "groupId",
-    "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce", "prefixValues",
+    "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce", "splitColors", "prefixValues",
   ]);
   for (const [key, extra] of Object.entries(value)) {
     if (key !== "__proto__" && !knownFields.has(key)) {
@@ -133,6 +141,10 @@ export function normalizeSearchQuery(value: unknown): SearchQuery | null {
   }
   if (typeof value.class === "string") query.class = value.class;
   if (typeof value.name === "string") query.name = value.name;
+  if (typeof value.headings === "boolean") query.headings = value.headings;
+  if (typeof value.splitColors === "boolean") query.splitColors = value.splitColors;
+  for (const key of ["lightColor", "darkColor", "lightTextColor", "darkTextColor"] as const)
+    if (typeof value[key] === "string" || value[key] === null) query[key] = value[key];
   if (typeof value.color === "string" || value.color === null) query.color = value.color;
   if (typeof value.textColor === "string" || value.textColor === null) query.textColor = value.textColor;
   if (typeof value.fontWeight === "string") query.fontWeight = value.fontWeight;
@@ -227,6 +239,8 @@ export function normalizeSettings(raw: unknown): DynamicHighlightsSettings {
     },
     staticHighlighter: {
       ...staticOptions, queries, queryOrder, groups, groupOrder,
+      decorateOnce: staticOptions.decorateOnce === true,
+      headings: staticOptions.headings === true,
       decorateInSourceMode: staticOptions.decorateInSourceMode === true,
       installedPresets: Array.isArray(staticOptions.installedPresets)
         ? [...new Set(staticOptions.installedPresets.filter((id): id is string => typeof id === "string"))]
@@ -238,10 +252,10 @@ export function normalizeSettings(raw: unknown): DynamicHighlightsSettings {
 function normalizeRuleAppearance(value: unknown): RuleAppearance | undefined {
   if (!isRecord(value)) return undefined;
   const appearance: Record<string, unknown> = {};
-  const blocked = new Set(["query", "regex", "queryMode", "name", "enabled", "groupId", "mark"]);
+  const blocked = new Set(["headings", "query", "regex", "queryMode", "name", "enabled", "groupId", "mark"]);
   const known = new Set([
-    ...blocked, "class", "color", "textColor", "fontWeight", "italic", "underline", "prefixType", "prefixValue", "prefixValues",
-    "css", "hideText", "imageWidth", "imageHeight", "imageCornerRadius", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce",
+    ...blocked, "class", "color", "textColor", "lightColor", "darkColor", "lightTextColor", "darkTextColor", "fontWeight", "italic", "underline", "prefixType", "prefixValue", "prefixValues",
+    "css", "hideText", "imageWidth", "imageHeight", "imageCornerRadius", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce", "splitColors",
   ]);
   for (const [key, item] of Object.entries(value)) {
     if (key !== "__proto__" && !known.has(key)) {
@@ -250,8 +264,8 @@ function normalizeRuleAppearance(value: unknown): RuleAppearance | undefined {
   }
   const strings = ["class", "fontWeight", "prefixValue", "css"];
   for (const key of strings) if (typeof value[key] === "string") appearance[key] = value[key];
-  for (const key of ["color", "textColor"]) if (typeof value[key] === "string" || value[key] === null) appearance[key] = value[key];
-  for (const key of ["italic", "underline", "hideText", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce"])
+  for (const key of ["color", "textColor", "lightColor", "darkColor", "lightTextColor", "darkTextColor"]) if (typeof value[key] === "string" || value[key] === null) appearance[key] = value[key];
+  for (const key of ["italic", "underline", "hideText", "iconInheritColor", "backgroundIncludesMarker", "styleWholeLine", "decorateOnce", "splitColors"])
     if (typeof value[key] === "boolean") appearance[key] = value[key];
   if (validPrefixTypes.includes(value.prefixType as PrefixType)) appearance.prefixType = value.prefixType;
   for (const key of ["imageWidth", "imageHeight", "imageCornerRadius"] as const) {
