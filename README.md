@@ -21,11 +21,11 @@ Open **Settings → Keyword Decorator** and create a rule. Choose **Keywords (on
 The rule workbench is built for vaults with dozens of rules:
 
 - **Groups** organize rules, fold and expand, and toggle a whole set together. Shared group appearance is inherited by every rule until a rule overrides a field — ↶ restores inheritance.
-- **Fast reordering**: drag a rule, a selection, or a whole group; Move up / Move down buttons and `Alt + ↑ / ↓` work too. Earlier rules win overlapping matches.
+- **Fast reordering** — Drag rules, selections or groups. Focus a list grip and press `Alt + ↑ / ↓` to reorder with the keyboard. Earlier rules win overlapping matches.
 - **Multi-selection**: Ctrl/Cmd-click to toggle rules, Shift-click for a visible range, then drag the selection together — even across groups — with relative order preserved.
 - **Bulk add** pastes keyword lines, spreadsheet columns, or a JSON rule array, previews the result, and creates one editable rule per entry.
 - **Import and export** move rules with their order, groups and switches preserved; group exports add a single group with collision-safe IDs.
-- Autosave, filtering, duplication, deletion undo and a responsive two-pane layout with independently scrolling panes are built in.
+- Changes save automatically. Search and previews stay visible as you scroll. Going back restores the filter and list position.
 
 ### Markers beyond text styles
 
@@ -39,7 +39,7 @@ Enable **Apply style to the whole line** to paint the logical line containing a 
 
 ### Precise boundaries
 
-Decorations stay inside Markdown note bodies in Live Preview and Reading view; source mode keeps the original text unless you opt in. Links (labels, destinations, aliases, bare URLs), code, math, properties, tags, embeds and formatting markers are always skipped, while headings, lists, quotes, callout prose and tables remain eligible. Custom CSS is scoped to the note body with `&` targeting this rule's matches:
+Decorations stay inside Markdown note bodies in Live Preview and Reading view; source mode keeps the original text unless you opt in. Links (labels, destinations, aliases, bare URLs), code, math, properties, tags, embeds and formatting markers are always skipped. Headings are skipped by default, while lists, quotes, callout prose and tables remain eligible. Custom CSS is scoped to the note body with `&` targeting this rule's matches:
 
 ```css
 & {
@@ -55,7 +55,9 @@ Decorations stay inside Markdown note bodies in Live Preview and Reading view; s
 
 Decorations apply to Markdown note bodies in Live Preview and Reading view. Source mode shows the original text by default; enable **Decorate source mode** to opt in, with the same content exclusions as Live Preview. Quick Switcher, suggestions, hover previews, settings and other rendered UI remain outside this scope.
 
-Links are excluded, including their labels, destinations, wiki-link aliases, references and bare URLs. Code, math, properties, tags, embeds and Markdown formatting markers are also skipped. Headings, lists, quotes, callout prose and tables remain eligible. Whole-line appearance skips protected content on that line.
+Links are excluded, including their labels, destinations, wiki-link aliases, references and bare URLs. Code, math, properties, tags, embeds and Markdown formatting markers are also skipped. Lists, quotes, callout prose and tables remain eligible. Whole-line appearance skips protected content on that line.
+
+Headings (H1–H6) are skipped by default. Enable **Apply to headings** in **Global defaults** or override it per rule. **Only once per note** defaults to off. Rule settings override group settings, which override global defaults.
 
 Custom CSS is scoped to the note body and to enabled decoration editors. Global directives such as `@import`, `@font-face` and `@keyframes` are ignored.
 
@@ -64,18 +66,18 @@ Custom CSS is scoped to the note body and to enabled decoration editors. Global 
 Open **Settings → Keyword Decorator** to manage rules:
 
 - Use the master switch to pause all decorations and each rule's switch to pause one rule.
-- Drag a rule by its grip to change priority, focus its grip and press `Alt + ↑ / ↓`, or use the editor's arrow buttons. Press Esc to cancel a drag. New rules focus the Keyword field immediately.
+- Drag a rule by its grip to change priority or focus its grip and press `Alt + ↑ / ↓`. Press Esc to cancel a drag. New rules focus the Keyword field immediately.
 - Ctrl/Cmd-click rules to toggle selection, Shift-click to select a visible range, or Ctrl/Cmd + Shift-click to add a range. Drag any selected rule's grip to move the selection together, including between groups; original relative order is preserved.
 - Duplicate a rule to reuse its appearance. Deleting a rule offers a short undo action.
-- Search the rule list by name or keyword. The list and editor use equal columns and scroll independently. Collapse the editor to browse only rules until you select one again. At 620 CSS px of content width or less, selecting a rule opens its editor; modifier-clicking keeps the list open for multi-selection.
+- Filter by name, keyword or group. Each row has Delete, Duplicate, Edit and an enable switch. Use Back to return to your place in the list.
 
 ### Groups and appearance
 
-Create groups with the folder-plus button. Double-click a group name to fold or expand it; single-click to edit without moving the list. Toggle all its rules together, drag rules between groups, or drag a group to move its rule block. The group editor also has Move up / Move down buttons; the first and last positions disable the unavailable direction. The rule editor has a Group selector. Ungrouped rules come first, followed by groups in list order; earlier rules win overlapping matches.
+Create groups in **Manage groups**. Click a regular group header to fold or expand it. Use the palette to edit shared styles. Toggle a group, drag rules between groups or drag a whole group to reorder it. Ungrouped rules come first, followed by groups in list order.
 
-Use **Export group** in a group's editor to export only its rules, order, shared appearance and switches. **Import groups** beside New group adds the exported groups as new content. Repeated imports create separate groups and remap rule references, preserving existing groups, rules and the master switch. Empty groups are supported.
+Use **Export group** in **Manage groups** to export only its rules, order, shared appearance and switches. **Import groups** beside New group adds the exported groups as new content. Repeated imports create separate groups and remap rule references, preserving existing groups, rules and the master switch. Empty groups are supported.
 
-Click a group name to configure shared appearance. Unset rule fields inherit the group; explicit values, including disabled toggles or cleared colors, override it. Use ↶ beside a field to restore inheritance, or reset all appearance fields from the rule editor. Disabling a group preserves each rule's own switch. Full exports preserve groups, group order and appearance.
+Choose text and background colors for light and dark themes and check their contrast. Unset rule fields inherit the group; explicit values, including disabled toggles or cleared colors, override it. Use ↶ beside a field to restore inheritance, or restore group styles while keeping custom images and dimensions. Disabling a group preserves each rule's own switch. Full exports preserve groups, group order and appearance.
 
 Lucide icons offer keyword suggestions with a preview and name. Icons inherit text color by default; this can be turned off. Each marker type remembers its own value. Background color can optionally include the prefix marker.
 
@@ -83,7 +85,7 @@ Lucide icons offer keyword suggestions with a preview and name. Icons inherit te
 
 The default **Emoji shortcodes** group displays `:smile:` as 😄, `:heart:` as ❤️ and `:happy:` as 😄, in both the editor and reading view. Its single rule recognizes 1,914 aliases using a bundled local dictionary. No images, extra runtime dependency or network connection are required; appearance follows the device's emoji font. Unknown names stay unchanged. Discord server custom emoji and animated emoji are not included.
 
-This is a special built-in group, marked **Built-in** in the list. Click its name for **Enable conversion** and **Hide matched text**; it has no ordinary rule list or match-type selector. Normal rules offer only Keywords and Regular expression. The group is added once after existing rules, preserving their priority; existing presets are recognized with their saved appearance and disabled state intact.
+This is a special built-in group, marked **Built-in** in the list. Click its settings icon for **Enable conversion** and **Hide matched text**; it has no ordinary rule list or match-type selector. Normal rules offer only Keywords and Regular expression. The group is added once after existing rules, preserving their priority; existing presets are recognized with their saved appearance and disabled state intact.
 
 **Hide matched text** is enabled initially: move the cursor into a match to edit the original shortcode, or turn the switch off to show the emoji alongside its shortcode. Notes keep their original Markdown. The built-in group can still be reordered to change its priority; new custom rules are created outside it.
 

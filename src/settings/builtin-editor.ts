@@ -17,12 +17,12 @@ interface BuiltinActions {
 
 /** Built-in conversions have their own controls, separate from ordinary match types. */
 export function renderBuiltinEmojiEditor(container: HTMLElement, _app: App, rule: SearchQuery, actions: BuiltinActions): void {
+  const preview = container.createDiv("kd-live-preview kd-preview-area kd-emoji-preview");
   container.createDiv({ cls: "kd-section-heading", text: "Emoji shortcodes" });
   container.createDiv({ cls: "kd-caption", text: localize(
     "Display :smile:, :heart: and :happy: as system emoji. Includes 1,914 offline aliases; unknown names stay unchanged.",
     "将 :smile:、:heart:、:happy: 等短码显示为系统 Emoji。内置 1,914 个离线别名，未知名称保留原样。",
   ) });
-  const preview = container.createDiv("kd-live-preview kd-preview-area kd-emoji-preview");
   const refresh = () => {
     preview.empty();
     const effective = themeColors(actions.effective(), container.ownerDocument.body.classList.contains("theme-dark"));

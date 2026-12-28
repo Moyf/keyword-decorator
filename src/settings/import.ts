@@ -1,4 +1,5 @@
-import { App, ButtonComponent, Modal, Setting, TextAreaComponent } from "obsidian";
+import { SettingsModal } from "./settings-modal";
+import { App, ButtonComponent, Setting, TextAreaComponent } from "obsidian";
 import { localize } from "../i18n";
 import { parseImageSize } from "../image-size";
 import type DynamicHighlightsPlugin from "../main";
@@ -247,7 +248,7 @@ export function applySettingsImport(value: ParsedSettingsImport, current: Dynami
 }
 
 /** Import preview is always derived from the current text, before touching live settings. */
-export class ImportModal extends Modal {
+export class ImportModal extends SettingsModal {
   private parsed?: ParsedSettingsImport;
   private errors: string[] = [];
   private mode: ImportBehavior = "append";

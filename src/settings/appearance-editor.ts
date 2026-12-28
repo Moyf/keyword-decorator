@@ -45,19 +45,9 @@ export function renderAppearance(container: HTMLElement, app: App, style: RuleAp
     component.toggleEl.setAttribute("aria-label", label); reset(row.controlEl, [key]);
     return row.settingEl;
   };
-  const scope = new SettingGroup(container).setHeading(localize("Scope", "作用范围")).listEl;
-  toggle(scope, "styleWholeLine", localize("Apply style to the whole line", "把样式附加到整行"), localize("Style the complete logical line containing a match.", "将样式应用到关键词所在的整个逻辑行。"));
-  scopeChoice(scope, style, "decorateOnce", context.groupOnce ?? context.once, changed, context.refresh, context.groupOnce !== undefined);
-  if (context.rule) scopeChoice(scope, style, "headings", context.headings, changed, context.refresh);
   const appearance = new SettingGroup(container).setHeading(t("appearance")).listEl;
-  visibilityUpdates.push(colorSettings(appearance, style, effective, changed, reset));
-  const backgroundMarkerRow = toggle(appearance, "backgroundIncludesMarker", localize("Include marker in background", "背景包含前缀标记"), localize("Extend the background color to the icon, emoji or image.", "背景颜色同时覆盖图标、Emoji 或图片所在的位置。"));
-  const updateBackgroundVisibility = () => {
-    const s = effective();
-    backgroundMarkerRow.hidden = !(s.color || (s.splitColors && (s.lightColor || s.darkColor)));
-  };
-  visibilityUpdates.push(updateBackgroundVisibility); updateBackgroundVisibility();
-  const formats = appearance.createDiv("kd-formats");
+  const formats = new Setting(appearance).setName(localize("Text style", "文字样式")).controlEl;
+  formats.addClass("kd-formats");
   for (const [key, icon] of [["bold", "bold"], ["italic", "italic"], ["underline", "underline"]] as const) {
     const enabled = () => key === "bold" ? effective().fontWeight === "700" : Boolean(effective()[key]);
     const button = new ButtonComponent(formats).setIcon(icon).setTooltip(t(key)).onClick(() => {
@@ -66,7 +56,8 @@ export function renderAppearance(container: HTMLElement, app: App, style: RuleAp
     });
     button.buttonEl.setAttribute("aria-pressed", String(enabled()));
   }
-  reset(formats, ["fontWeight", "italic", "underline"]);
+  reset(formats, ["fontWeight", "italic", "underline"], !context.rule);
+  visibilityUpdates.push(colorSettings(appearance, style, effective, changed, reset));
 
   const marker = new SettingGroup(container).setHeading(t("marker")).listEl;
   const typeRow = new Setting(marker).setName(t("markerType"));
@@ -185,6 +176,19 @@ export function renderAppearance(container: HTMLElement, app: App, style: RuleAp
     markerFields(); changed();
   });
   markerFields();
+  const backgroundMarker = toggle(marker, "backgroundIncludesMarker", localize("Include marker in background", "背景包含前缀标记"), localize("Extend the background color to the icon, emoji or image.", "背景颜色同时覆盖图标、Emoji 或图片所在的位置。"));
+  const updateBackgroundMarker = () => {
+    const type = effective().prefixType;
+    backgroundMarker.hidden = !type || type === "none";
+  };
+  visibilityUpdates.push(updateBackgroundMarker);
+  updateBackgroundMarker();
+
+  const scope = new SettingGroup(container).setHeading(localize("Scope", "作用范围")).listEl;
+  toggle(scope, "styleWholeLine", localize("Apply style to the whole line", "把样式附加到整行"), localize("Style the complete logical line containing a match.", "将样式应用到关键词所在的整个逻辑行。"));
+  scopeChoice(scope, style, "decorateOnce", context.groupOnce ?? context.once, changed, context.refresh, context.groupOnce !== undefined);
+  if (context.rule) scopeChoice(scope, style, "headings", context.headings, changed, context.refresh);
+
   const advanced = new Setting(container).setClass("kd-advanced").setHeading().setName(t("advanced")).setDesc(localize("CSS class and custom CSS", "样式类与自定义 CSS"));
   const body = new SettingGroup(container).listEl;
   body.hidden = true;
@@ -203,7 +207,7 @@ export function renderAppearance(container: HTMLElement, app: App, style: RuleAp
   const css = field(body, t("css"));
   css.wrap.addClass("kd-block-field");
   const cssInput = new TextAreaComponent(css.wrap).setValue(effective().css || "").setPlaceholder(CUSTOM_CSS_EXAMPLE).onChange(value => { style.css = value; changed(); });
-  cssInput.inputEl.addClass("kd-code"); cssInput.inputEl.id = css.id; cssInput.inputEl.spellcheck = false; reset(css.wrap, ["css"]);
+  cssInput.inputEl.addClass("kd-code", "kd-custom-css"); cssInput.inputEl.rows = 10; cssInput.inputEl.id = css.id; cssInput.inputEl.spellcheck = false; reset(css.wrap, ["css"]);
   css.wrap.createDiv({ cls: "kd-caption", text: localize("& targets this rule's match, or its whole line when enabled above.", "& 表示当前规则的匹配内容；开启整行样式后表示所在整行。") });
   return () => { imageSuggest?.close(); iconSuggest?.destroy(); };
 }

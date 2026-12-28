@@ -1,6 +1,6 @@
 # Development
 
-The plugin decorates matches in CodeMirror 6 and Reading view. It never rewrites Markdown to implement a decoration. The development build requires Obsidian 1.8.7 or later; existing release version numbers and historical compatibility mappings are preserved until a release is requested.
+The plugin decorates matches in CodeMirror 6 and Reading view. It never rewrites Markdown to implement a decoration. The plugin requires Obsidian 1.13.0 or later.
 
 ## Local setup
 

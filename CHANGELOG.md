@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0] - 2026-12-28
+
+Keyword Decorator 0.5.0 makes large rule sets easier to manage and adds theme-specific styles.
+
+### Defaults and upgrades
+
+- **Headings are now skipped by default**, including for existing rules that inherit the default. To keep decorating H1–H6, enable **Apply to headings** in **Global defaults** or override it for individual rules.
+- **Only once per note** remains off by default. Set it globally, override it for a group, or choose a value for one rule. Explicit rule settings take precedence.
+
+### Rules and groups
+
+- Search by rule name, keyword or group. Open individual settings pages with a sticky preview, then return to the same filter and scroll position.
+- Click a group header to fold it. Use the palette to edit shared styles. In **Manage groups**, drag to reorder, export a single group, or delete a group after confirmation while keeping its rules.
+- Delete, duplicate or edit rules directly from the list. Drag selected rules together and scroll automatically near the list edges.
+
+### Appearance and fixes
+
+- Set separate light and dark text and background colors with contrast feedback. Rule and group editors share text controls, marker settings, scope and a larger custom CSS field.
+- The marker background option follows the effective prefix. Resetting rule styles preserves custom images and their dimensions.
+- Fixed stale search results after returning from settings, Chinese input handling, and dialogs and drag targets in separate settings windows.
+
+<details>
+<summary>中文说明（点击展开）</summary>
+
+- **升级提醒**：默认跳过 H1–H6，已有跟随默认值的规则也会受影响。需要继续装饰标题时，请在「全局默认规则」开启「作用于标题」，或单独设置规则。
+- 「整篇笔记内仅生效一次」默认关闭，可按全局、分组和规则设置，单条规则优先。
+- 设置首页支持按规则名、关键词和组名搜索。独立编辑页吸顶显示预览，返回时恢复筛选和滚动位置。修复中文输入、返回后残留搜索结果及独立窗口弹窗和拖排问题。
+- 单击分组标题折叠或展开，调色板编辑样式。分组管理支持拖排、单组导出及确认删除并保留规则。规则行可直接删除、复制和编辑，支持多选拖动和边缘自动滚动。
+- 支持明暗主题分别配色和对比度提示。分组与规则共用文字样式、装饰标记、作用范围及加高的 CSS 输入框。前缀生效时才显示背景选项，恢复分组样式时保留自定义图片及尺寸。
+
+</details>
+
 ## [0.3.3] - 2026-10-27
 
 ### ⚡ Changed

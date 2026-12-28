@@ -1,12 +1,13 @@
+import { SettingsModal } from "./settings-modal";
 // Adapted from https://github.com/mgmeyers/obsidian-style-setting
 
-import { App, ButtonComponent, Modal, TextAreaComponent } from "obsidian";
+import { App, ButtonComponent, TextAreaComponent } from "obsidian";
 import { localize, t } from "../i18n";
 import type DynamicHighlightsPlugin from "../main";
 import { DynamicHighlightsSettings, SearchQueries } from "./settings";
 
 
-export class ExportModal extends Modal {
+export class ExportModal extends SettingsModal {
   plugin: DynamicHighlightsPlugin;
   section: string;
   config: SearchQueries;

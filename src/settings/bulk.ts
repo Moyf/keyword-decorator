@@ -1,4 +1,5 @@
-import { App, ButtonComponent, Modal, Setting, TextAreaComponent } from "obsidian";
+import { SettingsModal } from "./settings-modal";
+import { App, ButtonComponent, Setting, TextAreaComponent } from "obsidian";
 import { localize, t } from "../i18n";
 import { parseImageSize } from "../image-size";
 import { DynamicHighlightsSettings, normalizeSearchQuery, normalizeSettings, RuleGroup, SearchQueries, SearchQuery } from "./settings";
@@ -254,7 +255,7 @@ export function parseBulkRules(
   return { rules, queryOrder, errors };
 }
 
-export class BulkAddModal extends Modal {
+export class BulkAddModal extends SettingsModal {
   constructor(
     app: App,
     private readonly onConfirm: (rules: SearchQueries, queryOrder: string[], groups?: Record<string, RuleGroup>, groupOrder?: string[]) => Promise<void> | void,

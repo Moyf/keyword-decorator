@@ -23,7 +23,6 @@ void test("group style reset preserves the rule image through reload, explicit m
     cleanup?.();
     document.body.empty();
     cleanup = renderEditor(document.body, app, config.queries.a, {
-      back() {}, duplicate() {}, remove() {}, move() {},
       changed() { saved = JSON.stringify({ staticHighlighter: config }); }, refresh: render,
     }, { groups: config.groups });
   };
@@ -33,6 +32,8 @@ void test("group style reset preserves the rule image through reload, explicit m
     assert.equal(document.querySelector<HTMLImageElement>(".kd-live-preview img")?.src, "app://test/" + path);
   };
   render();
+  assert.ok(document.body.firstElementChild?.classList.contains("kd-preview-area"));
+  assert.equal(document.querySelector(".kd-editor-toolbar"), null);
   verify("mine.png");
   document.querySelector<HTMLButtonElement>(".kd-dimensions-heading .kd-inherit-reset")!.click();
   reload();

@@ -34,7 +34,7 @@ export class Setting {
 }
 
 export class Plugin { constructor(public app: unknown) {} }
-export class PluginSettingTab {}
+export class PluginSettingTab { constructor(public app: unknown) {} }
 export class SettingPage {}
 export class Scope {}
 export class MarkdownRenderChild {}
@@ -46,6 +46,8 @@ export class FuzzySuggestModal {}
 export class ButtonComponent {
   buttonEl: HTMLButtonElement;
   constructor(parent: HTMLElement) { this.buttonEl = parent.createEl("button"); }
+  setCta() { return this; }
+  setButtonText(text: string) { this.buttonEl.textContent = text; return this; }
   setIcon(icon: string) { this.buttonEl.dataset.icon = icon; return this; }
   setTooltip(text: string) { this.buttonEl.title = text; return this; }
   setDisabled(value: boolean) { this.buttonEl.disabled = value; return this; }

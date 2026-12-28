@@ -3,26 +3,20 @@ import { localize, t } from "../i18n";
 import { MAX_REGEX_PATTERN_LENGTH } from "../highlighters/matching";
 import { QueryMode, RuleGroup, SearchQuery } from "./settings";
 import { clearRuleAppearance, getEffectiveRule } from "./groups";
-import { backToList, field, iconButton, renderPreview } from "./ui-helpers";
+import { backToList, field, renderPreview } from "./ui-helpers";
 import { renderAppearance } from "./appearance-editor";
 import { renderBuiltinEmojiEditor } from "./builtin-editor";
 
 interface EditorActions {
-  changed: () => void; back: () => void; duplicate: () => void; remove: () => void; move: (delta: number) => void;
+  changed: () => void; back?: () => void;
   groupChanged?: () => void; refresh?: () => void;
 }
 interface EditorContext { once?: boolean; headings?: boolean; groups?: Record<string, RuleGroup>; groupOrder?: string[]; ruleId?: string }
 
 export function renderEditor(container: HTMLElement, app: App, rule: SearchQuery, actions: EditorActions, context: EditorContext = {}): () => void {
   const effective = () => getEffectiveRule(rule, context.groups, context.once);
-  const header = container.createDiv("kd-editor-toolbar");
-  backToList(header, actions.back);
-  if (rule.queryMode === "emoji-shortcodes") header.createSpan({ cls: "kd-caption", text: localize("Built-in conversion", "内置转换") });
-  const buttons = header.createDiv("kd-actions");
-  iconButton(buttons, "arrow-up", t("up"), () => actions.move(-1));
-  iconButton(buttons, "arrow-down", t("down"), () => actions.move(1));
+  if (actions.back) backToList(container, actions.back);
   if (rule.queryMode === "emoji-shortcodes") {
-    iconButton(buttons, "trash-2", t("delete"), actions.remove).buttonEl.addClass("kd-delete");
     renderBuiltinEmojiEditor(container, app, rule, {
       once: context.once, headings: context.headings, refresh: actions.refresh,
       effective, enabled: () => rule.enabled !== false,
@@ -30,8 +24,7 @@ export function renderEditor(container: HTMLElement, app: App, rule: SearchQuery
     });
     return () => undefined;
   }
-  iconButton(buttons, "copy-plus", t("duplicate"), actions.duplicate);
-  iconButton(buttons, "trash-2", t("delete"), actions.remove).buttonEl.addClass("kd-delete");
+  const previewArea = container.createDiv("kd-preview-area");
   const identity = new SettingGroup(container).listEl;
   const name = new TextComponent(new Setting(identity).setName(t("name")).controlEl).setPlaceholder(t("namePlaceholder")).setValue(rule.name || "").onChange(value => {
     rule.name = value; actions.changed();
@@ -51,8 +44,6 @@ export function renderEditor(container: HTMLElement, app: App, rule: SearchQuery
       clearRuleAppearance(rule, context.groups?.[rule.groupId || ""]); actions.changed(); actions.refresh?.();
     });
   }
-  const previewArea = container.createDiv("kd-preview-area");
-  header.after(previewArea);
   const preview = previewArea.createDiv("kd-live-preview");
   if (context.ruleId) preview.addClass(`kd-rule-${context.ruleId}`.replace(/[^a-zA-Z0-9_-]/g, "-"));
   const change = () => { renderPreview(preview, app, effective()); actions.changed(); };
